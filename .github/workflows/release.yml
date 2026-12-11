@@ -38,7 +38,7 @@ jobs:
           python -m pip install -r requirements-dev.txt
 
       - name: Run tests before packaging
-        run: pytest -q
+        run: python -m pytest -q
 
       - name: Build & package
         run: python tools/build.py --out dist

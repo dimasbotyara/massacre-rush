@@ -205,7 +205,7 @@ cd tools && npm install && npm run icons   # sync + rasterise Lucide SVGs
 
 ```bash
 pip install -r requirements-dev.txt
-pytest -q                            # full unit + integration + render suite
+python -m pytest -q                   # full unit + integration + render suite
 ruff check massacre_rush tests tools
 python -m massacre_rush --smoke       # renders every screen headlessly
 python -m massacre_rush server --port 8765

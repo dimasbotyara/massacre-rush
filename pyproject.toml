@@ -34,6 +34,9 @@ include = ["massacre_rush*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Make the source checkout importable for the `pytest` console script too
+# (python -m pytest already adds the cwd, CI's plain `pytest` does not).
+pythonpath = ["."]
 addopts = "-q"
 filterwarnings = ["ignore::DeprecationWarning"]
 

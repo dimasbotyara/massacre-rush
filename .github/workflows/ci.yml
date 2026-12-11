@@ -43,7 +43,7 @@ jobs:
         run: python -m compileall -q massacre_rush
 
       - name: Unit + integration tests
-        run: pytest -q --cov=massacre_rush --cov-report=term-missing
+        run: python -m pytest -q --cov=massacre_rush --cov-report=term-missing
 
       - name: Headless renderer smoke test
         run: python -m massacre_rush --smoke
