@@ -753,8 +753,9 @@ like <code>/ROOMCODE</code>. LAN auto-discovery uses UDP port 45454.</p>
     # -- runners -----------------------------------------------------------
     def run(self) -> None:
         """Blocking standalone server (used by the CLI)."""
-        web.run_app(self.app, host=self.host, port=self.port,
-                    print=f"💥 Massacre Rush server on http://{self.host}:{self.port}")
+        # aiohttp's ``print`` argument must be a callable, not a string.
+        print(f"💥 Massacre Rush server on http://{self.host}:{self.port}", flush=True)
+        web.run_app(self.app, host=self.host, port=self.port)
 
 
 class ServerHandle:

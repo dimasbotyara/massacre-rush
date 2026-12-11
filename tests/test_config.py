@@ -16,17 +16,19 @@ def test_default_platform_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("MASSACRE_RUSH_CONFIG_DIR", raising=False)
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     monkeypatch.setattr(sys, "platform", "linux")
-    assert str(config_dir()).endswith(".config/massacre-rush")
+    # as_posix() keeps this assertion valid on Windows runners too (where a
+    # monkeypatched sys.platform still leaves pathlib using WindowsPath).
+    assert config_dir().as_posix().endswith(".config/massacre-rush")
 
     monkeypatch.setenv("XDG_CONFIG_HOME", "/tmp/xdg-test")
     assert config_dir() == Path("/tmp/xdg-test/massacre-rush")
 
     monkeypatch.setattr(sys, "platform", "darwin")
-    assert "Library/Application Support/massacre-rush" in str(config_dir())
+    assert "Library/Application Support/massacre-rush" in config_dir().as_posix()
 
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setenv("APPDATA", "C:/Users/Test/AppData/Roaming")
-    assert "massacre-rush" in str(config_dir())
+    assert "massacre-rush" in config_dir().as_posix()
 
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setenv("MASSACRE_RUSH_CONFIG_DIR", "/tmp/override")
