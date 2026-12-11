@@ -1,0 +1,167 @@
+"""End-to-end networking: lobby, draft, snapshots, HTTP API and reconnects."""
+
+from __future__ import annotations
+
+import socket
+import time
+import urllib.request
+from typing import Any
+
+import pytest
+
+from massacre_rush.constants import GameSettings
+from massacre_rush.network import Ev, NetClient, start_server_thread
+
+
+def free_tcp_port() -> int:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    return port
+
+
+class Recorder:
+    """Collects every event so assertions do not depend on drain timing."""
+
+    def __init__(self, client: NetClient) -> None:
+        self.client = client
+        self.events: list[tuple[str, Any]] = []
+
+    def drain(self) -> None:
+        self.events.extend(self.client.poll())
+
+    def latest(self, event: str) -> Any:
+        for name, data in reversed(self.events):
+            if name == event:
+                return data
+        return None
+
+    def has(self, event: str) -> bool:
+        return any(name == event for name, _ in self.events)
+
+
+def wait_for(recorders: list[Recorder], predicate, timeout: float = 8.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for recorder in recorders:
+            recorder.drain()
+        if predicate():
+            return True
+        time.sleep(0.04)
+    return False
+
+
+@pytest.fixture
+def server():
+    port = free_tcp_port()
+    handle = start_server_thread(port=port, host="127.0.0.1",
+                                 name="CI server", discovery=False)
+    yield port, handle
+    handle.stop()
+
+
+def test_http_endpoints(server) -> None:
+    port, _ = server
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5) as response:
+        assert response.read() == b"ok"
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/info", timeout=5) as response:
+        import json
+
+        info = json.load(response)
+        assert info["app"] == "massacre-rush"
+        assert info["port"] == port
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as response:
+        assert b"Massacre Rush" in response.read()
+
+
+def test_full_lobby_draft_and_reconnect_flow(server) -> None:
+    port, _ = server
+    url = f"http://127.0.0.1:{port}"
+    host = NetClient()
+    guest = NetClient()
+    host_rec, guest_rec = Recorder(host), Recorder(guest)
+    host.connect(url, name="Host")
+    guest.connect(url, name="Guest")
+    assert wait_for([host_rec, guest_rec],
+                    lambda: host.connected and guest.connected), "clients did not connect"
+
+    settings = GameSettings(mode="1v1", rounds=3, draft_time=20).to_dict()
+    host.create_room(settings, "CI room")
+    assert wait_for([host_rec], lambda: host_rec.latest(Ev.ROOM_STATE)), "no room state"
+    code = host_rec.latest(Ev.ROOM_STATE)["code"]
+    assert len(code) == 5
+    token = host.token
+    assert token
+
+    guest.join_room(code, name="Guest")
+    assert wait_for([host_rec, guest_rec],
+                    lambda: len((guest_rec.latest(Ev.ROOM_STATE) or {}).get("players", [])) == 2), \
+        "guest did not join"
+    host.set_ready(True)
+    guest.set_ready(True)
+    time.sleep(0.25)
+    host.start_match()
+    assert wait_for([host_rec, guest_rec],
+                    lambda: host_rec.has(Ev.GAME_DRAFT) and guest_rec.has(Ev.GAME_DRAFT)), \
+        "draft offers were not delivered"
+
+    host_cards = host_rec.latest(Ev.GAME_DRAFT)["cards"]
+    guest_cards = guest_rec.latest(Ev.GAME_DRAFT)["cards"]
+    assert len(host_cards) == len(guest_cards) == 3
+    assert not ({c["id"] for c in host_cards} & {c["id"] for c in guest_cards})
+    host.pick_upgrade(host_cards[0]["id"])
+    guest.pick_upgrade(guest_cards[0]["id"])
+    assert wait_for([host_rec],
+                    lambda: (host_rec.latest(Ev.GAME_SNAPSHOT) or {}).get("p") == "fighting"), \
+        "round did not start"
+    assert wait_for([host_rec], lambda: host_rec.has(Ev.GAME_MAP)), "static map not sent"
+    snapshot = host_rec.latest(Ev.GAME_SNAPSHOT)
+    assert len(snapshot["pl"]) == 2
+    assert snapshot["r"] == 1
+    assert snapshot["z"]["t0"] == 105
+
+    # ---- reconnect with the saved resume token --------------------------
+    guest_id = guest.player_id
+    guest_token = guest.token
+    guest.disconnect()
+    time.sleep(0.3)
+    returned = NetClient()
+    returned_rec = Recorder(returned)
+    returned.connect(url, name="Guest", room=code, token=guest_token)
+    assert wait_for([returned_rec],
+                    lambda: (returned_rec.latest(Ev.WELCOME) or {}).get("resumed")), \
+        "server did not restore the reconnecting player"
+    assert returned.player_id == guest_id
+    assert wait_for([returned_rec], lambda: returned_rec.has(Ev.GAME_FULL_STATE)), \
+        "full state missing after reconnect"
+    state = returned_rec.latest(Ev.GAME_FULL_STATE)
+    assert state["snapshot"]["p"] == "fighting"
+    assert state["map"] is not None
+    assert state["settings"]["mode"] == "1v1"
+    assert returned_rec.latest(Ev.ROOM_STATE)["you"] == guest_id
+
+    for client in (host, guest, returned):
+        client.disconnect()
+
+
+def test_room_settings_and_team_validation(server) -> None:
+    port, _ = server
+    url = f"http://127.0.0.1:{port}"
+    host = NetClient()
+    rec = Recorder(host)
+    host.connect(url, name="Host")
+    assert wait_for([rec], lambda: host.connected)
+    host.create_room(GameSettings(mode="1v1", rounds=3).to_dict())
+    assert wait_for([rec], lambda: rec.latest(Ev.ROOM_STATE))
+    host.update_settings({"mode": "2v2", "rounds": 7, "bogus": 1})
+    assert wait_for([rec],
+                    lambda: (rec.latest(Ev.ROOM_STATE) or {}).get("settings", {}).get("mode")
+                    == "2v2")
+    state = rec.latest(Ev.ROOM_STATE)
+    assert state["settings"]["rounds"] == 7
+    assert state["max_players"] == 4
+    assert "bogus" not in state["settings"]
+    host.join_room("ZZZZZ")  # a second, invalid join -> error event
+    assert wait_for([rec], lambda: rec.latest(Ev.ROOM_ERROR) is not None)
+    host.disconnect()

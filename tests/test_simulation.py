@@ -1,0 +1,220 @@
+"""Authoritative simulation: drafts, combat, zone damage, scoring, match flow."""
+
+from __future__ import annotations
+
+from massacre_rush.constants import DT, TEAM_A, TEAM_B, GameSettings, InputState
+from massacre_rush.simulation import Simulation
+from massacre_rush.upgrades import BY_ID, apply_upgrade
+
+MEMBERS_1V1 = [
+    {"id": "a", "name": "Alpha", "team": TEAM_A},
+    {"id": "b", "name": "Bravo", "team": TEAM_B},
+]
+MEMBERS_1V2 = [
+    {"id": "solo", "name": "Solo", "team": TEAM_A},
+    {"id": "d1", "name": "Duo1", "team": TEAM_B},
+    {"id": "d2", "name": "Duo2", "team": TEAM_B},
+]
+
+
+def make_sim(members=None, **settings_kwargs) -> Simulation:
+    return Simulation(GameSettings(**settings_kwargs), members or MEMBERS_1V1,
+                      match_seed=4242)
+
+
+def finish_draft(sim: Simulation) -> None:
+    for pid in list(sim.players):
+        while sim.phase == "draft" and sim.offers.get(pid):
+            card = sim.offers[pid][0]["id"]
+            assert sim.pick(pid, card)
+    assert sim.phase == "fighting"
+
+
+def test_draft_offers_are_unique_for_every_player() -> None:
+    sim = make_sim(MEMBERS_1V2)
+    seen: set[str] = set()
+    for pid, cards in sim.offers.items():
+        ids = {card["id"] for card in cards}
+        assert len(ids) == 3
+        assert not (ids & seen)
+        seen |= ids
+    assert sim.phase == "draft"
+    assert set(sim.picks_total) == {"solo", "d1", "d2"}
+
+
+def test_solo_player_gets_extra_pick_every_second_round() -> None:
+    sim = make_sim(MEMBERS_1V2, rounds=5)
+    assert sim.picks_total == {"solo": 1, "d1": 1, "d2": 1}
+    finish_draft(sim)
+    sim.finish_round(TEAM_B, "elimination")
+    sim.advance()
+    assert sim.round_no == 2
+    assert sim.phase == "draft"
+    assert sim.picks_total == {"solo": 2, "d1": 1, "d2": 1}
+    assert sim.draft_state("solo")["solo"] is True
+    finish_draft(sim)
+    sim.finish_round(TEAM_A, "elimination")
+    sim.advance()
+    assert sim.round_no == 3
+    assert sim.picks_total["solo"] == 1
+
+
+def test_upgrade_build_persists_between_rounds() -> None:
+    sim = make_sim(rounds=3)
+    player = sim.players["a"]
+    assert apply_upgrade(player.build, player.stats, player.flags, "sharp_rounds")
+    boosted = player.stats.damage
+    finish_draft(sim)
+    assert player.stats.damage >= boosted
+    sim.finish_round(TEAM_A, "elimination")
+    sim.advance()
+    assert "sharp_rounds" in player.build
+    assert player.stats.damage >= boosted
+
+
+def test_invalid_pick_is_rejected() -> None:
+    sim = make_sim()
+    assert not sim.pick("a", "does-not-exist")
+    assert not sim.pick("ghost", "sharp_rounds")
+    offered = sim.offers["a"][0]["id"]
+    assert sim.pick("a", offered)
+
+
+def test_auto_pick_finishes_draft_for_absent_players() -> None:
+    sim = make_sim(MEMBERS_1V2, draft_time=5.0)
+    sim.disconnect("solo")
+    sim.disconnect("d1")
+    sim.step(6.0)  # clamped internally, so step repeatedly instead
+    for _ in range(200):
+        if sim.phase != "draft":
+            break
+        sim.step(DT)
+    assert sim.phase == "fighting"
+    assert all(build for build in (p.build for p in sim.players.values()))
+
+
+def test_elimination_ends_round_and_scores() -> None:
+    sim = make_sim(rounds=3)
+    finish_draft(sim)
+    sim.players["b"].alive = False
+    sim.players["b"].hp = 0
+    sim.step(DT)
+    assert sim.phase == "round_end"
+    assert sim.scores == [1, 0]
+    assert sim.round_result["winner"] == TEAM_A
+    assert sim.round_result["reason"] == "elimination"
+
+
+def _zero_regen(sim: Simulation) -> None:
+    """Draft picks are random; remove passive healing for exact HP assertions."""
+    for player in sim.players.values():
+        player.stats.regen = 0.0
+        player.stats.shield_regen = 0.0
+
+
+def test_five_minute_health_comparison_uses_team_average() -> None:
+    sim = make_sim(MEMBERS_1V2, rounds=3, zone_enabled=False)
+    finish_draft(sim)
+    _zero_regen(sim)
+    sim.players["solo"].hp = 45.0
+    sim.players["d1"].hp = 60.0
+    sim.players["d2"].hp = 40.0
+    assert sim.team_average_health() == (45.0, 50.0)
+    sim.round_time = sim.settings.round_time - DT / 2
+    sim.step(DT)
+    assert sim.phase == "round_end"
+    assert sim.round_result["winner"] == TEAM_B
+    assert sim.round_result["reason"] == "timeout"
+    assert sim.round_result["health"] == [45.0, 50.0]
+
+
+def test_equal_average_health_is_a_draw() -> None:
+    sim = make_sim(MEMBERS_1V2, zone_enabled=False)
+    finish_draft(sim)
+    _zero_regen(sim)
+    sim.players["solo"].hp = 50.0
+    sim.players["d1"].hp = 60.0
+    sim.players["d2"].hp = 40.0
+    sim.round_time = sim.settings.round_time - DT / 2
+    sim.step(DT)
+    assert sim.round_result["winner"] is None
+    assert sim.scores == [0, 0]
+
+
+def test_match_ends_after_configured_rounds() -> None:
+    sim = make_sim(rounds=1)
+    finish_draft(sim)
+    sim.finish_round(TEAM_A, "elimination")
+    assert sim.round_result["over"] is True
+    sim.advance()
+    assert sim.phase == "game_over"
+    assert sim.match_winner == TEAM_A
+    sim.rematch()
+    assert sim.phase == "draft"
+    assert sim.round_no == 1
+    assert sim.scores == [0, 0]
+    assert all(not p.build for p in sim.players.values())
+
+
+def test_bullets_damage_the_enemy() -> None:
+    sim = make_sim(rounds=3, zone_enabled=False)
+    finish_draft(sim)
+    a, b = sim.players["a"], sim.players["b"]
+    a.x, a.y = 900, 640
+    b.x, b.y = 1040, 640
+    for tick in range(90):
+        sim.set_input("a", InputState(ax=1, ay=0, shoot=True, seq=tick))
+        sim.step(DT)
+    assert b.hp < b.max_hp or not b.alive
+    assert a.damage_dealt > 0
+
+
+def test_dead_zone_damages_players_inside() -> None:
+    sim = make_sim(rounds=3, zone_start=15.0, draft_time=10.0)
+    finish_draft(sim)
+    player = sim.players["a"]
+    _zero_regen(sim)
+    sim.zone.start_center = (player.x, player.y)
+    sim.zone.target_center = (player.x, player.y)
+    sim.zone.center = (player.x, player.y)
+    sim.round_time = sim.zone.start_time + 0.2
+    before = player.hp
+    sim.step(DT)
+    assert sim.zone.active
+    assert player.hp < before
+
+
+def test_disconnect_and_reconnect_keep_the_slot() -> None:
+    sim = make_sim()
+    finish_draft(sim)
+    sim.disconnect("b")
+    assert any(p["i"] == "b" and p["cn"] == 0 for p in sim.snapshot()["pl"])
+    assert "b" in sim.players
+    sim.reconnect("b")
+    assert sim.players["b"].connected
+    assert all(p["cn"] == 1 for p in sim.snapshot()["pl"])
+
+
+def test_snapshot_is_compact_and_complete() -> None:
+    sim = make_sim()
+    finish_draft(sim)
+    snapshot = sim.snapshot()
+    assert set(("p", "pt", "r", "t", "sc", "pl", "b", "m", "o", "z")) <= set(snapshot)
+    assert snapshot["p"] == "fighting"
+    assert len(snapshot["pl"]) == 2
+    assert snapshot["pl"][0]["mh"] > 0
+    state = sim.full_state("a")
+    assert state["map"] is not None
+    assert state["settings"]["mode"] == "1v1"
+
+
+def test_catalog_cards_can_all_be_applied() -> None:
+    """No upgrade may crash the simulation when applied."""
+    sim = make_sim()
+    player = sim.players["a"]
+    for upgrade in BY_ID.values():
+        for _ in range(upgrade.max_stack):
+            apply_upgrade(player.build, player.stats, player.flags, upgrade.id)
+    player.stats.clamp()
+    assert player.max_hp > 0
+    assert player.stats.fire_rate > 0

@@ -1,0 +1,206 @@
+"""In-match HUD: timer, score, health, dash, build, dead-zone warnings."""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import pygame
+
+from ..constants import ZONE_DAMAGE_LABELS
+from ..i18n import format_time, t
+from ..upgrades import BY_ID
+from . import theme
+from .assets import AssetStore
+from .theme import CATEGORY_COLORS, TEAM_COLORS
+
+
+class HUD:
+    def __init__(self, assets: AssetStore) -> None:
+        self.assets = assets
+        self.pulse = 0.0
+
+    def _label(self, key: str, size: int = 18,
+               color: tuple[int, int, int] = theme.TEXT,
+               **kwargs: Any) -> pygame.Surface:
+        return self.assets.text(t(key, **kwargs), "ui", size, color, shadow=True)
+
+    def draw(self, surface: pygame.Surface, snapshot: dict[str, Any],
+             local_id: str, info: dict[str, Any], dt: float) -> None:
+        self.pulse += dt
+        width, height = surface.get_size()
+        scale = max(0.85, min(1.4, width / 1280))
+        margin = int(18 * scale)
+        elapsed = float(snapshot.get("t", 0))
+        limit = float(snapshot.get("rt", 300))
+        remaining = max(0.0, limit - elapsed)
+        zone = snapshot.get("z") or {}
+        round_no = int(snapshot.get("r", 1))
+        scores = snapshot.get("sc") or [0, 0]
+
+        # ---- top bar -----------------------------------------------------
+        bar_rect = pygame.Rect(0, 0, width, int(76 * scale))
+        shade = pygame.Surface((bar_rect.width, bar_rect.height), pygame.SRCALPHA)
+        shade.fill((12, 15, 26, 190))
+        surface.blit(shade, bar_rect.topleft)
+
+        round_label = self._label("game.round", int(16 * scale),
+                                  theme.MUTED, round=round_no,
+                                  total=info.get("rounds", 5))
+        surface.blit(round_label, (margin, margin))
+        time_color = theme.RED if zone.get("a") or remaining < 30 else theme.TEXT
+        timer = self.assets.text(format_time(remaining), "numbers",
+                                 int(34 * scale), time_color, shadow=True)
+        surface.blit(timer, (width // 2 - timer.get_width() // 2, int(8 * scale)))
+
+        score_y = int(margin + 26 * scale)
+        score_a = self.assets.text(str(scores[0]), "numbers", int(22 * scale),
+                                   TEAM_COLORS[0], shadow=True)
+        colon = self.assets.text(":", "numbers", int(18 * scale), theme.MUTED)
+        score_b = self.assets.text(str(scores[1]), "numbers", int(22 * scale),
+                                   TEAM_COLORS[1], shadow=True)
+        surface.blit(score_a, (margin, score_y))
+        surface.blit(colon, (margin + 26 * scale, score_y + 3))
+        surface.blit(score_b, (margin + 44 * scale, score_y))
+        score_label = self._label("common.score", int(14 * scale), theme.MUTED)
+        surface.blit(score_label, (margin + 76 * scale, score_y + 5))
+
+        right = self.assets.text(
+            f"{info.get('ping', 0)} ms" + (f"  •  {info.get('fps', 0)} FPS"
+                                          if info.get("show_fps") else ""),
+            "ui", int(15 * scale), theme.MUTED)
+        surface.blit(right, (width - right.get_width() - margin, margin + 4))
+
+        # ---- dead zone banner -------------------------------------------
+        if zone.get("t0") is not None:
+            if not zone.get("a"):
+                until = max(0.0, float(zone.get("t0", 105)) - elapsed)
+                if until <= 30:
+                    banner = self._label("game.zone_in", int(20 * scale),
+                                         theme.GOLD, time=format_time(until))
+                    surface.blit(banner, (width // 2 - banner.get_width() // 2,
+                                          int(78 * scale)))
+            else:
+                dps = zone.get("d", 2)
+                stage = int(zone.get("s", 0))
+                color = theme.blend(theme.GOLD, theme.RED, min(1.0, stage / 3))
+                label = self.assets.text(
+                    f"{t('game.zone_active')}  •  {t('game.zone_damage', dps=dps)}",
+                    "ui", int(20 * scale), color, shadow=True)
+                surface.blit(label, (width // 2 - label.get_width() // 2,
+                                     int(78 * scale)))
+                stage_text = self.assets.text(
+                    "  ".join(ZONE_DAMAGE_LABELS[:stage + 1]) or "2",
+                    "numbers", int(13 * scale), theme.MUTED)
+                surface.blit(stage_text, (width // 2 - stage_text.get_width() // 2,
+                                          int(104 * scale)))
+                next_time = float(zone.get("next", 0) or 0)
+                if next_time and 0 < next_time - elapsed < 6:
+                    warning = self._label("game.zone_escalates", int(18 * scale),
+                                          theme.RED)
+                    surface.blit(warning, (width // 2 - warning.get_width() // 2,
+                                           int(126 * scale)))
+
+        # ---- local player panel -----------------------------------------
+        local = next((p for p in snapshot.get("pl", [])
+                      if p.get("i") == local_id), None)
+        if local:
+            hp = float(local.get("h", 0))
+            max_hp = max(1.0, float(local.get("mh", 100)))
+            panel_rect = pygame.Rect(margin, height - int(104 * scale),
+                                     int(310 * scale), int(86 * scale))
+            theme.panel(surface, panel_rect, alpha=215)
+            heart = self.assets.icon("heart", int(20 * scale), theme.RED)
+            surface.blit(heart, (panel_rect.x + 14, panel_rect.y + 12))
+            hp_text = self.assets.text(f"{int(hp)} / {int(max_hp)}", "numbers",
+                                       int(18 * scale), theme.TEXT)
+            surface.blit(hp_text, (panel_rect.x + 42 * scale, panel_rect.y + 10))
+            theme.bar(surface, pygame.Rect(panel_rect.x + 14,
+                                           panel_rect.y + int(38 * scale),
+                                           panel_rect.width - 28, int(14 * scale)),
+                      hp / max_hp,
+                      theme.GREEN if hp / max_hp > 0.5 else theme.GOLD
+                      if hp / max_hp > 0.25 else theme.RED)
+            shield = float(local.get("s", 0))
+            if shield > 0:
+                theme.bar(surface, pygame.Rect(panel_rect.x + 14,
+                                               panel_rect.y + int(55 * scale),
+                                               panel_rect.width - 28, 6),
+                          min(1.0, shield / max(1.0, max_hp * 0.4)), theme.ACCENT)
+            dash = float(local.get("dm", 0))
+            dash_icon = self.assets.icon("wind", int(18 * scale),
+                                         theme.ACCENT if dash <= 0 else theme.MUTED)
+            surface.blit(dash_icon, (panel_rect.x + 14,
+                                     panel_rect.y + int(64 * scale)))
+            dash_label = self.assets.text(
+                t("game.dash_ready") if dash <= 0
+                else f"{float(local.get('dc', 0) or 0):.1f}s",
+                "ui", int(14 * scale),
+                theme.ACCENT if dash <= 0 else theme.MUTED)
+            surface.blit(dash_label, (panel_rect.x + 38 * scale,
+                                      panel_rect.y + int(63 * scale)))
+
+            # build icons
+            build: dict[str, int] = info.get("build", {}) or {}
+            x = panel_rect.right + 12
+            for upgrade_id, level in list(build.items())[:8]:
+                upgrade = BY_ID.get(upgrade_id)
+                if not upgrade:
+                    continue
+                icon = self.assets.icon(upgrade.icon, int(22 * scale),
+                                        CATEGORY_COLORS.get(upgrade.category, theme.TEXT))
+                surface.blit(icon, (x, height - int(40 * scale)))
+                if level > 1:
+                    num = self.assets.text(str(level), "numbers", 12, theme.GOLD)
+                    surface.blit(num, (x + 14, height - int(24 * scale)))
+                x += int(27 * scale)
+
+            if not local.get("al", 1):
+                dead = self._label("game.you_died", int(34 * scale), theme.RED)
+                surface.blit(dead, (width // 2 - dead.get_width() // 2,
+                                    height // 2 - 70))
+                spectating = self._label("game.spectating", int(18 * scale),
+                                         theme.MUTED)
+                surface.blit(spectating, (width // 2 - spectating.get_width() // 2,
+                                          height // 2 - 24))
+            elif hp / max_hp < 0.25:
+                overlay = pygame.Surface((width, height), pygame.SRCALPHA)
+                alpha = int(30 + 22 * (1 + math.sin(self.pulse * 5)))
+                pygame.draw.rect(overlay, (180, 20, 40, alpha),
+                                 overlay.get_rect(), 14)
+                surface.blit(overlay, (0, 0))
+
+        # ---- team health comparison (late round) -------------------------
+        if elapsed > limit * 0.65 or zone.get("a"):
+            self._draw_team_health(surface, snapshot, width, height, scale)
+
+        # ---- first-round hint -------------------------------------------
+        if round_no == 1 and elapsed < 9:
+            hint = self._label("game.controls_hint", int(16 * scale), theme.MUTED)
+            surface.blit(hint, (width // 2 - hint.get_width() // 2,
+                                height - int(48 * scale)))
+
+    def _draw_team_health(self, surface: pygame.Surface,
+                          snapshot: dict[str, Any], width: int, height: int,
+                          scale: float) -> None:
+        totals = [0.0, 0.0]
+        counts = [0, 0]
+        for player in snapshot.get("pl", []):
+            team = int(player.get("tm", 0)) % 2
+            totals[team] += max(0.0, float(player.get("h", 0)))
+            counts[team] += 1
+        averages = [totals[i] / max(1, counts[i]) for i in (0, 1)]
+        rect = pygame.Rect(width - int(228 * scale), int(92 * scale),
+                           int(210 * scale), int(72 * scale))
+        theme.panel(surface, rect, alpha=210)
+        title = self.assets.text(t("game.team_health"), "ui",
+                                 int(15 * scale), theme.MUTED)
+        surface.blit(title, (rect.x + 12, rect.y + 8))
+        for i in range(2):
+            team_key = "game.score_a" if i == 0 else "game.score_b"
+            label = self.assets.text(f"{t(team_key)}  {int(averages[i])}",
+                                     "ui", int(14 * scale), TEAM_COLORS[i])
+            y = rect.y + 28 + i * 20
+            surface.blit(label, (rect.x + 12, y))
+            theme.bar(surface, pygame.Rect(rect.x + 108, y + 3, 84, 9),
+                      averages[i] / 100.0, TEAM_COLORS[i])

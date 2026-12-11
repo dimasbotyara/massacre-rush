@@ -1,0 +1,18 @@
+{
+  "name": "massacre-rush-tools",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Asset tooling for Massacre Rush: sync Lucide SVG icons and rasterize them to PNG sprites.",
+  "type": "module",
+  "scripts": {
+    "icons": "node sync_lucide.mjs && node rasterize_icons.mjs",
+    "sync": "node sync_lucide.mjs",
+    "rasterize": "node rasterize_icons.mjs"
+  },
+  "dependencies": {
+    "lucide-static": "^1.90.0"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2"
+  }
+}

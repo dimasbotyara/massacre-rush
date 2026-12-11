@@ -1,0 +1,120 @@
+"""Assets, font/Cyrillic rendering, static-layer caching and the world renderer."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pygame
+
+from massacre_rush.constants import WORLD_H, WORLD_W
+from massacre_rush.network.protocol import decode_snapshot
+from massacre_rush.render import HUD, AssetStore, Renderer
+from massacre_rush.render.assets import FONTS
+from massacre_rush.world import World
+
+
+def test_all_fonts_render_cyrillic(headless_display) -> None:
+    assets = AssetStore()
+    for key in FONTS:
+        font = assets.font(key, 20)
+        assert font is not None
+        surface = assets.text("Привет, мир! 123", key, 20)
+        assert surface.get_width() > 40, f"{key} did not render Cyrillic"
+    assert assets.text("cached", "ui", 18) is assets.text("cached", "ui", 18)
+
+
+def test_pixel_fonts_have_cyrillic_glyphs() -> None:
+    try:
+        from fontTools.ttLib import TTFont
+    except ImportError:
+        return  # fontTools is a dev-only convenience
+    assets = AssetStore()
+    for key in ("title", "ui", "wide"):
+        font = TTFont(str(assets.root / "fonts" / FONTS[key]))
+        cmap = font.getBestCmap()
+        cyrillic = [ord(c) for c in "ПриветМир"]
+        assert all(code in cmap for code in cyrillic), f"{key} lacks Cyrillic"
+
+
+UI_ICONS = (
+    "activity arrow-left arrow-right bolt bomb bug check chevron-left chevron-right "
+    "circle-alert circle-help circle-play clock copy crosshair crown dices door-open "
+    "eye flame footprints gamepad-2 gauge ghost globe hammer heart-pulse heart info "
+    "keyboard languages link log-in medal minus monitor mouse network orbit package "
+    "palette play plus radio refresh-cw rotate-ccw server settings shield shield-plus "
+    "skull sliders-horizontal snowflake sparkle sparkles star swords target timer "
+    "trophy unplug users volume-2 volume-x wifi wind wrench x zap"
+).split()
+
+
+def test_every_lucide_svg_has_a_cached_png() -> None:
+    root = Path(__file__).resolve().parents[1] / "assets" / "ui"
+    svgs = {path.stem for path in (root / "lucide").glob("*.svg")}
+    pngs = {path.stem for path in (root / "icons").glob("*.png")}
+    assert len(svgs) >= 60
+    assert svgs == pngs, f"SVG/PNG cache mismatch: {sorted(svgs ^ pngs)}"
+    assert set(UI_ICONS) <= pngs, "a UI icon is missing from the PNG cache"
+
+
+def test_icons_and_sprites_load(headless_display) -> None:
+    assets = AssetStore()
+    icon = assets.icon("swords", 28, (255, 0, 0))
+    assert icon.get_size() == (28, 28)
+    assert assets.icon("swords", 28, (255, 0, 0)) is icon
+    assert assets.character(0, 48).get_size() == (48, 48)
+    assert assets.tile("tile", 64).get_size() == (64, 64)
+    assert assets.crosshair(0, 32).get_size() == (32, 32)
+    assert assets.available_crosshairs() >= 4
+    for name in UI_ICONS:
+        assert assets.icon(name, 20).get_size() == (20, 20)
+    # missing icons fall back to a placeholder instead of crashing
+    assert assets.icon("definitely-not-an-icon", 24).get_size() == (24, 24)
+
+
+def test_static_layer_is_baked_once_per_map(headless_display) -> None:
+    assets = AssetStore()
+    renderer = Renderer(assets)
+    world = World(seed=9182)
+    renderer.set_map(world.to_dict())
+    assert renderer.static is not None
+    assert renderer.static.get_size() == (WORLD_W, WORLD_H)
+    first = renderer.static
+    renderer.set_map(world.to_dict())
+    assert renderer.static is first, "identical maps must reuse the baked surface"
+    renderer.set_map(World(seed=111).to_dict())
+    assert renderer.static is not first
+
+
+def test_dynamic_layer_and_hud_render(headless_display) -> None:
+    assets = AssetStore()
+    renderer = Renderer(assets)
+    renderer.set_map(World(seed=17).to_dict())
+    snapshot = decode_snapshot({
+        "p": "fighting", "r": 2, "t": 120.0, "rt": 300.0, "sc": [1, 1],
+        "pl": [
+            {"i": "me", "n": "Игрок", "tm": 0, "x": 500, "y": 500, "a": 0.5,
+             "h": 60, "mh": 100, "s": 10, "al": 1, "k": 1, "dc": 0,
+             "dm": 0, "f": ["aura"], "cn": 1},
+            {"i": "foe", "n": "Foe", "tm": 1, "x": 700, "y": 520, "a": 3.0,
+             "h": 0, "mh": 100, "s": 0, "al": 0, "k": 0, "dc": 1,
+             "dm": 0.3, "f": [], "cn": 1},
+        ],
+        "b": [[1, 560, 500, 300, 0, 0, 6, "normal", 1]],
+        "m": [[1, 600, 500, 10]], "o": [[1, 520, 540, 8]],
+        "z": {"x": 960, "y": 640, "r": 250, "a": 1, "s": 1, "d": 5,
+              "t0": 105, "next": 195},
+    })
+    renderer.spawn_events([
+        {"t": "hit", "x": 560, "y": 500, "d": 14, "crit": 1},
+        {"t": "explosion", "x": 600, "y": 500, "r": 90},
+        {"t": "kill", "x": 700, "y": 520},
+    ])
+    assert renderer.particles
+    renderer.update(0.016)
+    renderer.draw(headless_display, snapshot, "me", (640, 360))
+    assert abs(renderer.camera[0]) < 20  # screen shake may nudge the camera
+    hud = HUD(assets)
+    hud.draw(headless_display, snapshot, "me",
+             {"ping": 24, "fps": 60, "show_fps": True, "rounds": 5,
+              "build": {"sharp_rounds": 2}}, 0.016)
+    pygame.display.flip()
