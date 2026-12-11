@@ -1,0 +1,312 @@
+"""Two-language localisation (English / Russian).
+
+All UI text lives here as ``{"en": ..., "ru": ...}`` pairs; upgrade names and
+descriptions carry their own pairs in :mod:`massacre_rush.upgrades`.  Every
+placeholder used in an English string must also be present in the Russian one
+— this is enforced by ``tests/test_i18n.py``.
+"""
+
+from __future__ import annotations
+
+import string
+from typing import Any
+
+LANGS = ("en", "ru")
+LANG_NAMES = {"en": "English", "ru": "Русский"}
+
+
+def S(en: str, ru: str) -> dict[str, str]:
+    return {"en": en, "ru": ru}
+
+
+STRINGS: dict[str, dict[str, str]] = {
+    # -- common ------------------------------------------------------------
+    "app.title": S("MASSACRE RUSH", "МАССАКР РАШ"),
+    "app.subtitle": S("round-based roguelite arena", "раундовый рогалик-арена"),
+    "common.back": S("Back", "Назад"),
+    "common.next": S("Next", "Далее"),
+    "common.cancel": S("Cancel", "Отмена"),
+    "common.confirm": S("Confirm", "Подтвердить"),
+    "common.apply": S("Apply", "Применить"),
+    "common.save": S("Save", "Сохранить"),
+    "common.yes": S("Yes", "Да"),
+    "common.no": S("No", "Нет"),
+    "common.on": S("ON", "ВКЛ"),
+    "common.off": S("OFF", "ВЫКЛ"),
+    "common.copy": S("Copy", "Копировать"),
+    "common.copied": S("Copied!", "Скопировано!"),
+    "common.close": S("Close", "Закрыть"),
+    "common.players": S("Players", "Игроки"),
+    "common.team": S("Team", "Команда"),
+    "common.round": S("Round", "Раунд"),
+    "common.score": S("Score", "Счёт"),
+    "common.you": S("YOU", "ВЫ"),
+    "common.host": S("HOST", "ХОСТ"),
+    "common.ready": S("READY", "ГОТОВ"),
+    "common.not_ready": S("not ready", "не готов"),
+    "common.waiting": S("Waiting...", "Ожидание..."),
+    "common.loading": S("Loading...", "Загрузка..."),
+    "common.connecting": S("Connecting...", "Подключение..."),
+    "common.disconnected": S("Disconnected", "Отключён"),
+    "common.reconnecting": S("Reconnecting...", "Переподключение..."),
+    "common.error": S("Error", "Ошибка"),
+    "common.wins": S("WINS", "ПОБЕДА"),
+    "common.draw": S("DRAW", "НИЧЬЯ"),
+    "common.health": S("Health", "Здоровье"),
+    "common.time": S("Time", "Время"),
+    "common.ping": S("Ping", "Пинг"),
+    "common.seconds": S("sec", "сек"),
+    "common.language": S("Language", "Язык"),
+    "common.searching": S("Searching for games...", "Поиск игр..."),
+    "common.empty": S("—", "—"),
+    "common.solo": S("SOLO", "СОЛО"),
+    "common.bonus": S("BONUS", "БОНУС"),
+    "common.pick": S("PICK", "ВЫБОР"),
+    "common.press_esc": S("Esc — back", "Esc — назад"),
+    "common.of": S("{a} / {b}", "{a} / {b}"),
+    "rarity.common": S("COMMON", "ОБЫЧНОЕ"),
+    "rarity.rare": S("RARE", "РЕДКОЕ"),
+    "rarity.epic": S("EPIC", "ЭПИЧЕСКОЕ"),
+    "rarity.legendary": S("LEGENDARY", "ЛЕГЕНДАРНОЕ"),
+    "category.offense": S("Offense", "Атака"),
+    "category.defense": S("Defense", "Защита"),
+    "category.mobility": S("Mobility", "Мобильность"),
+    "category.utility": S("Utility", "Утилиты"),
+    "category.elemental": S("Elements", "Стихии"),
+    "category.exotic": S("Exotic", "Экзотика"),
+
+    # -- main menu ---------------------------------------------------------
+    "menu.quick": S("HOST A GAME", "СОЗДАТЬ ИГРУ"),
+    "menu.quick_hint": S("start a local server and open a lobby", "запустить сервер и открыть лобби"),
+    "menu.join": S("JOIN BY ADDRESS", "ПОДКЛЮЧИТЬСЯ"),
+    "menu.join_hint": S("connect to an IP / room code", "подключиться по IP / коду комнаты"),
+    "menu.lan": S("LAN GAMES", "ИГРЫ В СЕТИ"),
+    "menu.lan_hint": S("auto-discover servers nearby", "автопоиск серверов рядом"),
+    "menu.settings": S("SETTINGS", "НАСТРОЙКИ"),
+    "menu.howto": S("HOW TO PLAY", "КАК ИГРАТЬ"),
+    "menu.quit": S("QUIT", "ВЫХОД"),
+    "menu.tagline": S("pick upgrades. survive the zone. win the round.",
+                      "выбирай улучшения. переживи зону. выиграй раунд."),
+    "menu.footer": S("pygame + socketio  •  1v1 / 1v2 / 2v2  •  LAN",
+                     "pygame + socketio  •  1v1 / 1v2 / 2v2  •  LAN"),
+    "menu.built_with": S("Built with Kenney art, Lucide icons & pixel fonts",
+                         "Ассеты Kenney, иконки Lucide, пиксельные шрифты"),
+
+    # -- join / LAN --------------------------------------------------------
+    "join.title": S("JOIN A GAME", "ПОДКЛЮЧЕНИЕ К ИГРЕ"),
+    "join.address": S("Server address or invite link", "Адрес сервера или ссылка"),
+    "join.connect": S("CONNECT", "ПОДКЛЮЧИТЬСЯ"),
+    "join.recent": S("Recent servers", "Недавние серверы"),
+    "join.lan": S("Games on your local network", "Игры в локальной сети"),
+    "join.refresh": S("REFRESH", "ОБНОВИТЬ"),
+    "join.no_lan": S("No games found yet. Ask the host to start a server.",
+                     "Игры не найдены. Попросите хоста запустить сервер."),
+    "join.hint": S("Tip: 192.168.1.10:8765 or http://host:8765/ROOMCODE",
+                   "Совет: 192.168.1.10:8765 или http://host:8765/ROOMCODE"),
+    "join.room_code": S("Room code", "Код комнаты"),
+    "join.searching": S("Scanning LAN...", "Сканируем сеть..."),
+
+    # -- lobby -------------------------------------------------------------
+    "lobby.title": S("LOBBY", "ЛОББИ"),
+    "lobby.create_room": S("CREATE ROOM", "СОЗДАТЬ КОМНАТУ"),
+    "lobby.code": S("CODE", "КОД"),
+    "lobby.room_name": S("Room name", "Название комнаты"),
+    "lobby.settings": S("MATCH SETTINGS", "НАСТРОЙКИ МАТЧА"),
+    "lobby.start": S("START MATCH", "НАЧАТЬ МАТЧ"),
+    "lobby.leave": S("LEAVE", "ВЫЙТИ"),
+    "lobby.ready": S("READY", "ГОТОВ"),
+    "lobby.unready": S("NOT READY", "НЕ ГОТОВ"),
+    "lobby.waiting_host": S("Waiting for the host to start...", "Ждём запуск от хоста..."),
+    "lobby.slots": S("{used} / {total} players", "{used} / {total} игроков"),
+    "lobby.team_a": S("TEAM ALPHA", "КОМАНДА АЛЬФА"),
+    "lobby.team_b": S("TEAM BRAVO", "КОМАНДА БРАВО"),
+    "lobby.empty_slot": S("empty slot", "свободный слот"),
+    "lobby.copy_code": S("COPY CODE", "КОД"),
+    "lobby.copy_invite": S("COPY INVITE", "ССЫЛКА"),
+    "lobby.need_players": S("Need {n} more player(s)", "Нужно ещё {n} игрок(ов)"),
+    "lobby.all_ready": S("Everyone is ready!", "Все готовы!"),
+    "lobby.settings_hint": S("Only the host can change these", "Их может менять только хост"),
+    "lobby.reconnected": S("Reconnected to the room", "Переподключение к комнате"),
+    "lobby.switch_team": S("switch team", "сменить команду"),
+    "lobby.slot_disconnected": S("reconnecting...", "переподключается..."),
+    "lobby.mode_desc": S("{a} vs {b}", "{a} против {b}"),
+    "setting.mode": S("Mode", "Режим"),
+    "setting.rounds": S("Rounds", "Раунды"),
+    "setting.round_time": S("Round limit", "Лимит раунда"),
+    "setting.upgrade_choices": S("Cards per pick", "Карт на выбор"),
+    "setting.zone_enabled": S("Dead zone", "Мёртвая зона"),
+    "setting.zone_start": S("Zone starts at", "Зона начинается"),
+    "setting.zone_speed": S("Zone speed", "Скорость зоны"),
+    "setting.friendly_fire": S("Friendly fire", "Огонь по своим"),
+    "setting.solo_bonus": S("Solo bonus", "Бонус соло"),
+    "setting.draft_time": S("Draft timer", "Таймер выбора"),
+    "setting.map_seed": S("Map seed (0 = random)", "Сид карты (0 = случайный)"),
+    "setting.private": S("Private room", "Приватная комната"),
+    "setting.random": S("random", "случайно"),
+
+    # -- draft -------------------------------------------------------------
+    "draft.title": S("CHOOSE AN UPGRADE", "ВЫБЕРИ УЛУЧШЕНИЕ"),
+    "draft.round": S("Round {round}", "Раунд {round}"),
+    "draft.pick_of": S("Pick {a} of {b}", "Выбор {a} из {b}"),
+    "draft.instruction": S("Click a card or press 1 / 2 / 3", "Кликни по карте или нажми 1 / 2 / 3"),
+    "draft.waiting": S("Waiting for other players...", "Ждём остальных игроков..."),
+    "draft.time_left": S("{n}s to decide", "{n}с на решение"),
+    "draft.solo_bonus": S("SOLO BONUS: +1 extra pick this round!",
+                          "БОНУС СОЛО: +1 дополнительный выбор в этом раунде!"),
+    "draft.owned": S("Your build", "Твоя сборка"),
+    "draft.selected": S("Selected!", "Выбрано!"),
+    "draft.auto_picked": S("Auto-picked (afk)", "Автовыбор (AFK)"),
+    "draft.stack": S("lvl {n}", "ур. {n}"),
+    "draft.maxed": S("MAX", "МАКС"),
+
+    # -- in-game HUD -------------------------------------------------------
+    "game.round": S("ROUND {round}/{total}", "РАУНД {round}/{total}"),
+    "game.time_left": S("{time}", "{time}"),
+    "game.zone_in": S("DEAD ZONE IN {time}", "МЁРТВАЯ ЗОНА ЧЕРЕЗ {time}"),
+    "game.zone_active": S("DEAD ZONE ACTIVE", "МЁРТВАЯ ЗОНА АКТИВНА"),
+    "game.zone_damage": S("{dps} HP/s", "{dps} HP/с"),
+    "game.zone_escalates": S("DANGER: damage escalating!", "ОПАСНО: урон растёт!"),
+    "game.zone_full": S("THE WHOLE ARENA IS DEADLY", "ВСЯ АРЕНА СМЕРТЕЛЬНА"),
+    "game.you_died": S("YOU ARE DEAD", "ВЫ МЕРТВЫ"),
+    "game.spectating": S("spectating...", "наблюдение..."),
+    "game.dash": S("DASH", "РЫВОК"),
+    "game.dash_ready": S("READY", "ГОТОВ"),
+    "game.hp": S("HP", "ХП"),
+    "game.shield": S("SH", "ЩИТ"),
+    "game.score_a": S("ALPHA", "АЛЬФА"),
+    "game.score_b": S("BRAVO", "БРАВО"),
+    "game.fps": S("{n} FPS", "{n} FPS"),
+    "game.paused": S("PAUSED", "ПАУЗА"),
+    "game.resume": S("RESUME", "ПРОДОЛЖИТЬ"),
+    "game.quit_to_menu": S("LEAVE MATCH", "ПОКИНУТЬ МАТЧ"),
+    "game.waiting_picks": S("Waiting for upgrades...", "Ждём выбор улучшений..."),
+    "game.controls_hint": S("WASD move  •  MOUSE aim  •  LMB shoot  •  SPACE dash",
+                            "WASD движение  •  МЫШЬ прицел  •  ЛКМ стрельба  •  ПРОБЕЛ рывок"),
+    "game.health_decider": S("Time! Comparing team health...", "Время! Сравниваем здоровье команд..."),
+    "game.team_health": S("avg HP", "ср. ХП"),
+
+    # -- results -----------------------------------------------------------
+    "result.round_winner": S("{team} WINS THE ROUND", "{team} ВЫИГРЫВАЕТ РАУНД"),
+    "result.round_draw": S("ROUND DRAW", "НИЧЬЯ В РАУНДЕ"),
+    "result.match_winner": S("{team} WINS THE MATCH!", "{team} ПОБЕЖДАЕТ В МАТЧЕ!"),
+    "result.match_draw": S("MATCH DRAW", "НИЧЬЯ В МАТЧЕ"),
+    "result.next_round": S("Next round in {n}s", "Следующий раунд через {n}с"),
+    "result.rematch": S("REMATCH", "РЕВАНШ"),
+    "result.back_to_lobby": S("BACK TO LOBBY", "В ЛОББИ"),
+    "result.reason_elimination": S("Enemy team eliminated", "Команда противника уничтожена"),
+    "result.reason_timeout": S("Time limit — decided by health", "Лимит времени — решило здоровье"),
+    "result.reason_health": S("Team average HP: {a} vs {b}", "Среднее ХП команд: {a} vs {b}"),
+    "result.score": S("SCORE  {a} : {b}", "СЧЁТ  {a} : {b}"),
+    "result.rounds_left": S("{n} round(s) played", "Сыграно раундов: {n}"),
+
+    # -- settings ----------------------------------------------------------
+    "settings.title": S("SETTINGS", "НАСТРОЙКИ"),
+    "settings.player_name": S("Player name", "Имя игрока"),
+    "settings.resolution": S("Resolution", "Разрешение"),
+    "settings.fullscreen": S("Fullscreen", "Полный экран"),
+    "settings.ui_scale": S("UI scale", "Масштаб UI"),
+    "settings.sfx": S("SFX volume", "Громкость эффектов"),
+    "settings.music": S("Music volume", "Громкость музыки"),
+    "settings.fps": S("Show FPS", "Показывать FPS"),
+    "settings.damage_numbers": S("Damage numbers", "Цифры урона"),
+    "settings.shake": S("Screen shake", "Тряска экрана"),
+    "settings.crosshair": S("Crosshair", "Прицел"),
+    "settings.config_path": S("Config: {path}", "Конфиг: {path}"),
+    "settings.reset": S("RESET DEFAULTS", "СБРОСИТЬ"),
+    "settings.hint": S("Changes are saved automatically", "Изменения сохраняются автоматически"),
+    "settings.saved": S("Saved to your config folder", "Сохранено в папке конфига"),
+
+    # -- how to play -------------------------------------------------------
+    "howto.title": S("HOW TO PLAY", "КАК ИГРАТЬ"),
+    "howto.rounds": S("A match is played over several rounds. Win a round by eliminating the other team.",
+                      "Матч состоит из раундов. Победи в раунде, уничтожив команду противника."),
+    "howto.upgrades": S("Before every round you draft an upgrade from three random cards. Builds persist between rounds.",
+                        "Перед каждым раундом выбирай улучшение из трёх случайных карт. Сборка сохраняется между раундами."),
+    "howto.solo": S("Playing solo against a duo? On every second round you get an extra draft pick.",
+                    "Играешь соло против двоих? Каждый второй раунд ты получаешь дополнительный выбор."),
+    "howto.zone": S("If a round drags on, a deadly circle appears at 1:45, touches the walls at 2:00 and floods the arena by 3:50.",
+                    "Если раунд затянется, в 1:45 появится мёртвая зона, в 2:00 коснётся стен, а к 3:50 зальёт всю арену."),
+    "howto.zone_damage": S("It deals 2 → 5 → 10 → 25 HP/s. At 5:00 the team with the higher average HP wins.",
+                           "Она наносит 2 → 5 → 10 → 25 HP/с. На 5:00 побеждает команда с большим средним ХП."),
+    "howto.controls": S("CONTROLS", "УПРАВЛЕНИЕ"),
+    "howto.move": S("Move", "Движение"),
+    "howto.aim": S("Aim", "Прицел"),
+    "howto.shoot": S("Shoot (hold)", "Стрельба (удерживать)"),
+    "howto.dash": S("Dash", "Рывок"),
+    "howto.net": S("NETWORK", "СЕТЬ"),
+    "howto.net_text": S("Host a game on your LAN, share the room code, or find servers automatically. Disconnect? Just reconnect — your slot and build are kept for 3 minutes.",
+                        "Создай игру в локальной сети, поделись кодом комнаты или найди серверы автоматически. Отключился? Просто переподключись — слот и сборка сохранятся 3 минуты."),
+    "howto.wasd": S("W A S D", "W A S D"),
+    "howto.mouse": S("MOUSE", "МЫШЬ"),
+    "howto.lmb": S("LEFT MOUSE", "ЛЕВАЯ КНОПКА"),
+    "howto.space": S("SPACE", "ПРОБЕЛ"),
+
+    # -- errors / notifications --------------------------------------------
+    "error.room_full": S("That room is full", "Комната заполнена"),
+    "error.room_not_found": S("Room not found", "Комната не найдена"),
+    "error.not_host": S("Only the host can do that", "Это может только хост"),
+    "error.invalid_settings": S("Invalid game settings", "Некорректные настройки игры"),
+    "error.bad_code": S("Invalid room code", "Неверный код комнаты"),
+    "error.game_started": S("The match has already started", "Матч уже начался"),
+    "error.name_taken": S("That name is already taken", "Это имя уже занято"),
+    "error.server_unreachable": S("Cannot reach the server", "Сервер недоступен"),
+    "error.connection_lost": S("Connection lost — trying to reconnect", "Соединение потеряно — переподключаемся"),
+    "error.generic": S("Something went wrong", "Что-то пошло не так"),
+    "error.need_players": S("Fill both teams before starting", "Заполните обе команды"),
+    "error.not_ready": S("Not everyone is ready", "Не все игроки готовы"),
+    "error.invalid_pick": S("That upgrade was not offered", "Это улучшение не предлагалось"),
+    "notify.connected": S("Connected to server", "Подключено к серверу"),
+    "notify.reconnected": S("Welcome back — slot restored", "С возвращением — слот восстановлен"),
+    "notify.player_joined": S("{name} joined", "{name} присоединился"),
+    "notify.player_left": S("{name} left", "{name} вышел"),
+    "notify.settings_updated": S("Match settings updated", "Настройки матча обновлены"),
+    "notify.game_starting": S("Match starting!", "Матч начинается!"),
+    "notify.room_created": S("Room {code} created", "Комната {code} создана"),
+    "notify.round_started": S("Round {n} — fight!", "Раунд {n} — погнали!"),
+    "notify.language": S("Language: {lang}", "Язык: {lang}"),
+}
+
+_current_language = "en"
+
+
+def set_language(lang: str) -> None:
+    global _current_language
+    _current_language = lang if lang in LANGS else "en"
+
+
+def get_language() -> str:
+    return _current_language
+
+
+def t(key: str, lang: str | None = None, **kwargs: Any) -> str:
+    """Translate *key* for *lang* (defaults to the global language)."""
+    language = lang or _current_language
+    entry = STRINGS.get(key)
+    if entry is None:
+        return key
+    value = entry.get(language, entry.get("en", key))
+    if kwargs:
+        try:
+            return value.format(**kwargs)
+        except (KeyError, IndexError, ValueError):
+            return value
+    return value
+
+
+def localised(entry: dict[str, str] | str, lang: str | None = None) -> str:
+    """Return a ``{"en": ..., "ru": ...}`` mapping in the wanted language."""
+    if isinstance(entry, str):
+        return entry
+    language = lang or _current_language
+    return entry.get(language, entry.get("en", ""))
+
+
+def placeholders(value: str) -> set[str]:
+    """Names of all ``{name}`` fields in a format string."""
+    return {field for _, field, _, _ in string.Formatter().parse(value) if field}
+
+
+def format_time(seconds: float) -> str:
+    """``105`` -> ``1:45``.  Never negative."""
+    seconds = max(0, int(seconds + 0.999))
+    return f"{seconds // 60}:{seconds % 60:02d}"

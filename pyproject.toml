@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "massacre-rush"
+version = "1.0.0"
+description = "Round-based, networked 1v1 / 1v2 / 2v2 top-down roguelite arena shooter"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Massacre Rush contributors" }]
+dependencies = [
+    "pygame>=2.5,<3",
+    "python-socketio[client]>=5.10,<6",
+    "websocket-client>=1.6",
+    "requests>=2.28",
+    "aiohttp>=3.9,<4",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.4", "pytest-cov>=4.1", "ruff>=0.5", "pyinstaller>=6.3"]
+
+[project.scripts]
+massacre-rush = "massacre_rush.app:main"
+massacre-rush-server = "massacre_rush.network.server:main"
+
+[project.urls]
+Homepage = "https://github.com/dimasbotyara/massacre-rush"
+Repository = "https://github.com/dimasbotyara/massacre-rush"
+
+[tool.setuptools.packages.find]
+include = ["massacre_rush*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+exclude = ["assets", "tools/node_modules", ".venv", "build", "dist"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501", "E741"]

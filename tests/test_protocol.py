@@ -1,0 +1,93 @@
+"""Address parsing, URL builders, settings validation, wire payloads."""
+
+from __future__ import annotations
+
+import pytest
+
+from massacre_rush.constants import GameSettings, InputState
+from massacre_rush.network.protocol import (
+    Ev,
+    build_url,
+    decode_snapshot,
+    invite_url,
+    normalize_room_code,
+    parse_address,
+    server_info,
+)
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("192.168.1.10:8765", ("192.168.1.10", 8765, "")),
+    ("localhost", ("127.0.0.1", 8765, "")),
+    ("my-pc", ("my-pc", 8765, "")),
+    ("http://192.168.0.5:9000/ABCDE", ("192.168.0.5", 9000, "ABCDE")),
+    ("http://host:8765/ROOMCODE/", ("host", 8765, "ROOMC")),
+    ("ABCDE@192.168.0.5:9000", ("192.168.0.5", 9000, "ABCDE")),
+    ("ws://example.com:1234", ("example.com", 1234, "")),
+    ("[::1]:9000", ("[::1]", 9000, "")),
+])
+def test_parse_address(text: str, expected: tuple) -> None:
+    assert parse_address(text) == expected
+
+
+@pytest.mark.parametrize("text", ["", "::::", "host:99999", "http://", "a b c"])
+def test_parse_address_rejects_junk(text: str) -> None:
+    with pytest.raises(ValueError):
+        parse_address(text)
+
+
+def test_url_helpers() -> None:
+    assert build_url("127.0.0.1", 8765) == "http://127.0.0.1:8765"
+    assert build_url("::1", 9000) == "http://[::1]:9000"
+    assert invite_url("192.168.0.5", 8765, "ABCDE") == \
+        "http://192.168.0.5:8765/ABCDE"
+    assert normalize_room_code(" ab12x ") == "AB12X"
+    info = server_info("Test", 2, 3, 8765)
+    assert info["rooms"] == 2 and info["players"] == 3
+    assert Ev.GAME_SNAPSHOT == "game:snapshot"
+
+
+def test_settings_validation_and_updates() -> None:
+    settings = GameSettings()
+    assert settings.team_sizes == (1, 1)
+    assert settings.max_players == 2
+    assert GameSettings(mode="1v2").team_sizes == (1, 2)
+    assert GameSettings(mode="2v2").max_players == 4
+    assert GameSettings(rounds=5).win_target == 3
+
+    updated = settings.sanitized_update({
+        "rounds": 999, "mode": "bogus", "upgrade_choices": 1,
+        "zone_speed": -5, "round_time": 42, "unknown_key": "ignored",
+    })
+    assert updated.rounds == 21
+    assert updated.mode == "1v1"
+    assert updated.upgrade_choices == 2
+    assert updated.zone_speed == 0.25
+    assert updated.round_time == 120.0
+    assert "unknown_key" not in updated.to_dict()
+    assert GameSettings.from_dict(None).mode == "1v1"
+
+
+def test_input_state_roundtrip_and_normalisation() -> None:
+    state = InputState(mx=0.6, my=-0.8, ax=1, ay=0, shoot=True, dash=True, seq=7)
+    restored = InputState.from_dict(state.to_dict())
+    assert restored.shoot and restored.dash and restored.seq == 7
+    assert abs(restored.mx - 0.6) < 1e-3
+    assert abs(restored.ay) < 1e-3
+    oversized = InputState.from_dict({"m": [5, 5], "a": [1, 0], "s": 3})
+    assert oversized.mx ** 2 + oversized.my ** 2 <= 1.001
+    assert InputState.from_dict(None).seq == 0
+
+
+def test_decode_snapshot_is_defensive() -> None:
+    assert decode_snapshot("not a dict") == {}
+    snapshot = decode_snapshot({
+        "p": "fighting", "pl": [{"i": "a"}, 123],
+        "b": [[1, 2, 3], "junk"], "z": [], "res": "junk", "sc": [2, 1],
+    })
+    assert snapshot["p"] == "fighting"
+    assert len(snapshot["pl"]) == 1
+    assert len(snapshot["b"]) == 1
+    assert snapshot["z"] == {}
+    assert snapshot["res"] is None
+    assert snapshot["sc"] == [2, 1]
