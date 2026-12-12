@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from massacre_rush.constants import GameSettings, InputState
+from massacre_rush.constants import GameSettings, InputState, seed_from_text
 from massacre_rush.network.protocol import (
     Ev,
     build_url,
@@ -67,7 +67,12 @@ def test_settings_validation_and_updates() -> None:
     assert settings.max_players == 2
     assert GameSettings(mode="1v2").team_sizes == (1, 2)
     assert GameSettings(mode="2v2").max_players == 4
-    assert GameSettings(rounds=5).win_target == 3
+    # hand-built village by default; custom seeds accept letters and stay put
+    assert GameSettings().map_mode == "fixed"
+    assert GameSettings(map_mode="fixed").resolve_match_seed() == 0
+    custom = GameSettings(map_mode="custom", map_seed="лесная тропа")
+    assert custom.resolve_match_seed() == seed_from_text("лесная тропа")
+    assert GameSettings.from_dict({"map_mode": "bogus"}).map_mode == "fixed"
 
     updated = settings.sanitized_update({
         "rounds": 999, "mode": "bogus", "upgrade_choices": 1,

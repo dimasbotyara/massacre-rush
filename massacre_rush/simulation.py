@@ -225,7 +225,7 @@ class Simulation:
                  match_seed: int | None = None) -> None:
         self.settings = settings
         self.match_seed = int(match_seed if match_seed is not None
-                              else random.randrange(1, 2**31 - 1))
+                              else self.settings.resolve_match_seed())
         self.rng = random.Random(self.match_seed)
         self.players: dict[str, Player] = {}
         for info in members:
@@ -411,8 +411,18 @@ class Simulation:
 
     # -- rounds ------------------------------------------------------------
     def begin_fighting(self) -> None:
-        seed = (self.match_seed + self.round_no * 7919) & 0x7FFFFFFF
-        self.world = World(seed=seed)
+        if self.settings.map_mode == "fixed":
+            # the hand-built village: identical in every round, every match
+            seed = 0
+            self.world = World(seed=0, fixed=True)
+        elif self.settings.map_mode == "custom":
+            # one custom-seeded map for the whole match (seed text -> hash)
+            seed = self.match_seed
+            self.world = World(seed=seed)
+        else:
+            # random maps: a fresh seed every round
+            seed = (self.match_seed + self.round_no * 7919) & 0x7FFFFFFF
+            self.world = World(seed=seed)
         self.zone = DeadZone.create(self.settings, self.world, seed)
         self.bullets.clear()
         self.mines.clear()
@@ -442,8 +452,9 @@ class Simulation:
             "round": self.round_no,
             "scores": list(self.scores),
             "health": [round(health[0], 1), round(health[1], 1)],
-            "over": (self.round_no >= self.settings.rounds
-                     or max(self.scores) >= self.settings.win_target),
+            # every scheduled round is played out — losing early never
+            # forfeits the remaining rounds (it's a shooter, not a Bo2)
+            "over": self.round_no >= self.settings.rounds,
         }
         self.phase = "round_end"
         self.phase_time = 0.0
@@ -480,7 +491,7 @@ class Simulation:
             player.recent_attackers.clear()
         self.kill_feed.clear()
         self.history = {pid: set() for pid in self.players}
-        self.match_seed = self.settings.map_seed or random.randrange(1, 2**31 - 1)
+        self.match_seed = self.settings.resolve_match_seed()
         self.begin_draft()
 
     def team_average_health(self) -> tuple[float, float]:

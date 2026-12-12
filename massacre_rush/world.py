@@ -73,11 +73,13 @@ class World:
     solid: list[bool] | None = None
     frot: list[int] | None = None
     orot: list[int] | None = None
+    fixed: bool = False
 
     def __post_init__(self) -> None:
         if (self.floors is None or self.overlays is None or self.solid is None
                 or self.frot is None or self.orot is None):
-            self.floors, self.overlays, self.solid, self.frot, self.orot = generate_grid(
+            maker = generate_fixed_grid if self.fixed else generate_grid
+            self.floors, self.overlays, self.solid, self.frot, self.orot = maker(
                 self.seed, self.cols, self.rows)
 
     # -- indexing ----------------------------------------------------------
@@ -403,6 +405,143 @@ def generate_grid(seed: int, cols: int = WORLD_COLS,
     put(1, s2 + 2, floor="floor_arrow_head", frot_=3)
 
     # 9. Guarantee a connected map between the spawn areas (safety net).
+    start = (2, rows // 2)
+    goal = (cols - 3, rows // 2)
+    if not _connected(solid, cols, rows, start, goal):
+        for cy in range(rows // 2 - 2, rows // 2 + 2):
+            for cx in range(1, cols - 1):
+                i = idx(cx, cy)
+                overlays[i] = ""
+                solid[i] = False
+                floors[i] = "floor_path"
+                frot[i] = 1
+    return floors, overlays, solid, frot, orot
+
+
+def generate_fixed_grid(seed: int, cols: int = WORLD_COLS,
+                        rows: int = WORLD_ROWS) -> tuple[list[str], list[str], list[bool], list[int], list[int]]:
+    """The hand-built village — the default map.
+
+    Every tile is placed deliberately and NO randomness is used at all: one
+    uniform stone floor, a street with two flank lanes, four identical houses
+    with doors and furniture, yard trees and two ponds.  ``seed`` is ignored;
+    the map is byte-for-byte the same in every match.  Mirrored pieces keep
+    the same art rotation (``flip=False``), so all four houses look identical;
+    only the outer frame uses the 180-degree flipped pieces to read as a
+    picture frame.  The solid grid stays 180-degree symmetric for fairness.
+    """
+    size = cols * rows
+    floors = ["tiles"] * size
+    overlays = [""] * size
+    solid = [False] * size
+    frot = [0] * size
+    orot = [0] * size
+
+    protected = _protected_cells(cols, rows)
+    s1, s2 = rows // 2 - 1, rows // 2  # the two street rows (9, 10)
+
+    def idx(cx: int, cy: int) -> int:
+        return cy * cols + cx
+
+    def put(px: int, py: int, *, floor: str | None = None, frot_: int = 0,
+            overlay: str | None = None, orot_: int = 0,
+            solid_: bool | None = None, flip: bool = False) -> None:
+        """Place art at (px, py) and its 180-degree mirror twin.
+
+        ``flip=True`` rotates the twin's art by two quarter turns (used by the
+        outer frame); otherwise the twin keeps the same orientation so all
+        four houses read identically.  Solid placements are refused in the
+        protected spawn/centre cells.
+        """
+        spots = [(px, py, 0)]
+        mx, my = cols - 1 - px, rows - 1 - py
+        if (mx, my) != (px, py):
+            spots.append((mx, my, 2 if flip else 0))
+        for qx, qy, dr in spots:
+            i = idx(qx, qy)
+            if floor is not None:
+                floors[i] = floor
+                frot[i] = (frot_ + dr) & 3
+            if overlay is not None:
+                overlays[i] = overlay
+                orot[i] = (orot_ + dr) & 3
+            if solid_ is not None and (not solid_ or (qx, qy) not in protected):
+                solid[i] = solid_
+
+    # 1. Outer frame: walls with oriented corners (flipped twins = a true
+    #    picture frame: top bar at the top edge, bottom bar at the bottom).
+    for cx in range(1, cols - 1):
+        put(cx, 0, overlay="wall", orot_=0, solid_=True, flip=True)
+    for cy in range(1, rows - 1):
+        put(0, cy, overlay="wall", orot_=1, solid_=True, flip=True)
+    put(0, 0, overlay="wall_corner", orot_=0, solid_=True, flip=True)
+    put(cols - 1, 0, overlay="wall_corner", orot_=3, solid_=True, flip=True)
+
+    # 2. The main street: a two-row path strip across the whole map.
+    for cx in range(1, cols - 1):
+        put(cx, s1, floor="floor_path", frot_=1)  # horizontal strip
+        put(cx, s2, floor="floor_path", frot_=1)
+
+    # 3. Two flank lanes (the side roads of the village).
+    for lx in (2, cols - 3):
+        for cy in range(1, rows - 1):
+            put(lx, cy, floor="floor_path", frot_=0)  # vertical strip
+        put(lx, s1, floor="floor_path_crossing")
+        put(lx, s2, floor="floor_path_crossing")
+
+    # 4. Four identical houses (two footprints; put() mirrors each one).
+    def house(hx: int, hy: int) -> None:
+        hw, hh = 7, 5
+        door_x = hx + 3
+        # corners: the corner art is a Γ (top + left arms) and the straight
+        # walls sit in the top/left band of their cells, so one orientation
+        # joins cleanly at every corner
+        for cx in (hx, hx + hw - 1):
+            for cy in (hy, hy + hh - 1):
+                put(cx, cy, overlay="wall_corner", orot_=0, solid_=True)
+        # straight walls, leaving the door gap on the street side
+        for cx in range(hx + 1, hx + hw - 1):
+            put(cx, hy, overlay="wall", orot_=0, solid_=True)
+            if cx != door_x:
+                put(cx, hy + hh - 1, overlay="wall", orot_=0, solid_=True)
+        for cy in range(hy + 1, hy + hh - 1):
+            put(hx, cy, overlay="wall", orot_=1, solid_=True)
+            put(hx + hw - 1, cy, overlay="wall", orot_=1, solid_=True)
+        # interior: wooden floor with a rug down the middle
+        for cy in range(hy + 1, hy + hh - 1):
+            for cx in range(hx + 1, hx + hw - 1):
+                put(cx, cy, floor="wood")
+        for cx in (door_x - 1, door_x, door_x + 1):
+            put(cx, hy + 2, floor="carpet")
+        # furniture against the walls (solid cover)
+        for art, cx, cy in (("bed", hx + 1, hy + 1), ("chest", hx + 5, hy + 1),
+                            ("barrels", hx + 1, hy + 3),
+                            ("crate_small", hx + 5, hy + 3),
+                            ("chair", door_x, hy + 2)):
+            put(cx, cy, overlay=art, orot_=0, solid_=True)
+        # open door on the street side + branch path down to the street
+        put(door_x, hy + hh - 1, floor="floor_door_open", overlay="",
+            solid_=False)
+        for cy in range(hy + hh, s1):
+            put(door_x, cy, floor="floor_path", frot_=0)
+        put(door_x, s1, floor="floor_path_crossing")  # T-junction at the street
+
+    house(6, 1)                 # top-left; put() mirrors it to bottom-right
+    house(cols - 6 - 7, 1)      # top-right; mirrored to bottom-left
+
+    # 5. Yard trees with plants beside two houses (mirrored to the others).
+    for cx, cy in ((5, 3), (5, 16)):
+        put(cx, cy, floor="grass", overlay="tree", solid_=True)
+    for cx, cy in ((5, 4), (5, 15)):
+        put(cx, cy, floor="grass", overlay="plants", solid_=False)
+
+    # 6. A pond with a plank bridge in the top-right (mirrored bottom-left).
+    for cx, cy in ((cols - 5, 2), (cols - 4, 2), (cols - 5, 3), (cols - 4, 3)):
+        put(cx, cy, floor="water", overlay="", solid_=False)
+    for cx in (cols - 5, cols - 4):
+        put(cx, 3, overlay="bridge", solid_=False)
+
+    # 7. Guarantee a connected map between the spawn areas (safety net).
     start = (2, rows // 2)
     goal = (cols - 3, rows // 2)
     if not _connected(solid, cols, rows, start, goal):

@@ -156,6 +156,28 @@ def test_match_ends_after_configured_rounds() -> None:
     assert all(not p.build for p in sim.players.values())
 
 
+def test_match_plays_every_round_even_after_early_losses() -> None:
+    # a shooter like CS: losing 0:2 never forfeits the third round
+    sim = make_sim(rounds=3)
+    finish_draft(sim)
+    sim.finish_round(TEAM_B, "elimination")
+    sim.advance()
+    finish_draft(sim)
+    sim.finish_round(TEAM_B, "elimination")
+    assert sim.scores == [0, 2]
+    assert sim.round_result["over"] is False, "the third round must still play"
+    assert sim.match_winner is None
+    sim.advance()
+    assert sim.phase == "draft" and sim.round_no == 3
+    finish_draft(sim)
+    sim.finish_round(TEAM_A, "elimination")
+    assert sim.round_result["over"] is True
+    sim.advance()
+    assert sim.phase == "game_over"
+    assert sim.match_winner == TEAM_B
+    assert sim.scores == [1, 2]
+
+
 def test_bullets_damage_the_enemy() -> None:
     sim = make_sim(rounds=3, zone_enabled=False)
     finish_draft(sim)

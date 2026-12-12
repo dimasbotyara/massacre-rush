@@ -8,6 +8,7 @@ in one place so tests, the server and the HUD always agree.
 
 from __future__ import annotations
 
+import random
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -140,6 +141,20 @@ def _clamp(value: Any, low: float, high: float, default: float) -> float:
         return default
 
 
+MAP_MODES = ("fixed", "random", "custom")
+
+
+def seed_from_text(text: str) -> int:
+    """Stable 31-bit seed from arbitrary text (letters are fine).
+
+    FNV-1a — deterministic across runs and platforms, unlike ``hash()``.
+    """
+    h = 2166136261
+    for ch in str(text):
+        h = ((h ^ ord(ch)) * 16777619) & 0xFFFFFFFF
+    return h & 0x7FFFFFFF
+
+
 @dataclass
 class GameSettings:
     """Host-controlled settings for one match.  Safely round-trips over JSON."""
@@ -154,7 +169,8 @@ class GameSettings:
     friendly_fire: bool = False
     solo_bonus: bool = True
     draft_time: float = DRAFT_TIME
-    map_seed: int = 0                  # 0 -> random seed chosen by the server
+    map_mode: str = "fixed"            # "fixed" | "random" | "custom"
+    map_seed: str = ""                 # custom seed text (letters fine)
     private: bool = False
     room_name: str = ""
     training: bool = False             # fill empty slots with server-side bots
@@ -168,10 +184,18 @@ class GameSettings:
     def max_players(self) -> int:
         return sum(self.team_sizes)
 
-    @property
-    def win_target(self) -> int:
-        """Rounds needed to clinch the match (simple majority)."""
-        return self.rounds // 2 + 1
+    def resolve_match_seed(self) -> int:
+        """The seed driving map generation for the whole match.
+
+        * ``fixed``  — 0: the hand-built village (seed ignored);
+        * ``custom`` — stable hash of the host's seed text (letters fine);
+        * ``random`` — fresh random seed every match.
+        """
+        if self.map_mode == "fixed":
+            return 0
+        if self.map_mode == "custom" and self.map_seed.strip():
+            return seed_from_text(self.map_seed.strip())
+        return random.randrange(1, 2**31 - 1)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -196,7 +220,10 @@ class GameSettings:
             friendly_fire=bool(raw.get("friendly_fire", False)),
             solo_bonus=bool(raw.get("solo_bonus", True)),
             draft_time=_clamp(raw.get("draft_time", DRAFT_TIME), 5.0, 120.0, DRAFT_TIME),
-            map_seed=int(_clamp(raw.get("map_seed", 0), 0, 2**31 - 1, 0)),
+            map_mode=(str(raw.get("map_mode", "fixed")).lower()
+                      if str(raw.get("map_mode", "fixed")).lower() in MAP_MODES
+                      else "fixed"),
+            map_seed=str(raw.get("map_seed", ""))[:32],
             private=bool(raw.get("private", False)),
             room_name=str(raw.get("room_name", ""))[:40],
             training=bool(raw.get("training", False)),

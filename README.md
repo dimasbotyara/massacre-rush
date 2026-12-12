@@ -144,13 +144,15 @@ All timings scale with the configured round length and zone speed. `zone_enabled
 
 **Health tiebreak:** `team_average = Σ(player.hp) / team_size`. In 1v2 the two players' health is added and divided by 2, then compared with the solo player. Equal averages = 🤝 draw, no score.
 
+**Every round is played:** the match always runs its full number of rounds — losing 0:2 never forfeits the third round (it's a round-based shooter, like CS without the bomb). The winner is whoever takes more rounds; health and the dead zone only ever decide a single round.
+
 ---
 
 ## 🎁 Extra content
 
 Beyond the original specification, the arena now has:
 
-* 🖍️ **Scribble-dungeon arena** — the look of Kenney's `Sample.png`: white paper, hand-drawn black outlines, the four coloured character tokens (green / yellow / red / purple) with their hands and weapons, all straight from `PNG/Default (64px)` with **no tinting or recolouring**. The map is a hand-designed village — a real street with paths (тропинки), four houses with doors and furniture, a plaza with campfires, a pond with a bridge, trees along the lanes — laid out with a 180° rotationally symmetric helper (fair for both sides, verified by flood fill); only the floor textures vary per seed. The client bakes one cached static surface per `(seed, map)`.
+* 🖍️ **Scribble-dungeon arena** — the look of Kenney's `Sample.png`: white paper, hand-drawn black outlines, the four coloured character tokens (green / yellow / red / purple) with their hands and weapons, all straight from `PNG/Default (64px)` with **no tinting or recolouring**. The default map is a **hand-built village** — one uniform stone floor, a street with paths (тропинки) and flank lanes, four identical houses with doors and furniture, yard trees, ponds with bridges — laid out tile by tile with **zero randomness** and 180° symmetric spawns (fair for both sides, verified by flood fill). Hosts can optionally switch to generated maps in the lobby (`Random` — a new map every round — or `Custom seed` — any text, letters included), with a warning that they are **very** random. The client bakes one cached static surface per map.
 * 🤖 **Bot training** — the main menu opens a local embedded server, fills empty slots with authoritative bots, auto-drafts their upgrades and lets you choose mode, rounds, `easy / normal / hard` skill and dead zone. Bots use the same movement, shooting, damage and upgrade rules as humans.
 * 👁️ **Spectator mode** — the LAN browser has a **WATCH** button for live rooms. Spectators get a full state + 15 Hz snapshots, never occupy a team slot, and cycle cameras with `Q` / `E` (8 viewer cap).
 * 📊 **Tab scoreboard** — hold `Tab` in a match for per-player kills, deaths, assists, damage and local ping, grouped by team, with bot tags and a spectator count. K / D / A are match totals.

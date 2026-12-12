@@ -403,6 +403,27 @@ def draw_training(ui: UIContext, app: Any) -> None:
     settings["zone_enabled"] = zone
     y += step
 
+    ui.icon(surface, (x1 - 34, y + 6), "footprints", 26, theme.ACCENT)
+    map_modes = ["fixed", "random", "custom"]
+    map_labels = [t("setting.map_fixed"), t("setting.map_random"),
+                  t("setting.map_custom")]
+    map_index = (map_modes.index(settings.get("map_mode", "fixed"))
+                 if settings.get("map_mode", "fixed") in map_modes else 0)
+    new_map = ui.picker(surface, pygame.Rect(x1, y, col, 40),
+                        map_labels, map_index, t("setting.map"))
+    settings["map_mode"] = map_modes[new_map]
+    if settings["map_mode"] != "fixed":
+        warn = app.assets.text(t("setting.map_warn"), "ui", 14, theme.GOLD)
+        surface.blit(warn, (x2, y - 4))
+        seed_value, _ = ui.text_input(
+            surface, pygame.Rect(x2, y + 16, col, 36), "map_seed",
+            str(settings.get("map_seed", "")), t("setting.map_seed_hint"),
+            max_length=24)
+        settings["map_seed"] = seed_value.strip()
+    else:
+        settings["map_seed"] = ""
+    y += step
+
     ui.icon(surface, (x1 - 34, y + 6), "info", 26, theme.MUTED)
     hint_y = y + 4
     for line in app.assets.wrap(t("training.hint"), "ui", 15,
@@ -708,15 +729,27 @@ def draw_lobby(ui: UIContext, app: Any) -> None:
     if is_host and private != settings.private:
         changed("private", private)
 
-    ui.label(surface, (x2, y1 + 5 * step - 8), t("setting.map_seed"),
-             15, theme.MUTED)
-    seed_value, _ = ui.text_input(surface,
-                                  pygame.Rect(x2, y1 + 5 * step + 28, col, 38),
-                                  "map_seed", str(settings.map_seed),
-                                  t("setting.map_seed"), max_length=10)
-    if is_host and seed_value.strip().isdigit() \
-            and int(seed_value) != settings.map_seed:
-        changed("map_seed", int(seed_value))
+    # -- map: the hand-built village by default; random maps are optional --
+    map_modes = ["fixed", "random", "custom"]
+    map_labels = [t("setting.map_fixed"), t("setting.map_random"),
+                  t("setting.map_custom")]
+    map_index = (map_modes.index(settings.map_mode)
+                 if settings.map_mode in map_modes else 0)
+    new_map = ui.picker(surface, pygame.Rect(x2, y1 + 5 * step + 6, col, 36),
+                        map_labels, map_index, t("setting.map"),
+                        disabled=not is_host)
+    if is_host and new_map != map_index:
+        changed("map_mode", map_modes[new_map])
+    if settings.map_mode != "fixed":
+        warn = app.assets.text(t("setting.map_warn"), "ui", 14, theme.GOLD)
+        surface.blit(warn, (x2, y1 + 5 * step + 48))
+        seed_value, _ = ui.text_input(surface,
+                                      pygame.Rect(x2, y1 + 5 * step + 68, col, 36),
+                                      "map_seed", str(settings.map_seed),
+                                      t("setting.map_seed_hint"),
+                                      max_length=24)
+        if is_host and seed_value.strip() != settings.map_seed:
+            changed("map_seed", seed_value.strip())
 
     # -- actions -----------------------------------------------------------
     bottom = _scaled((40, 570, 1200, 110), width, height)
@@ -936,16 +969,18 @@ def draw_results(ui: UIContext, app: Any, dt: float) -> None:
     _center(surface, score, width // 2, height // 2 - 66)
 
     if phase == "round_end":
-        # Round verdict: why this round ended, with the health numbers that
-        # decided it (they only ever decide the round).
+        # Round verdict: why this round ended.  The health comparison is
+        # shown ONLY when the timeout actually decided the round — never for
+        # eliminations, and never for the match (health only scores rounds).
         reason_key = "result.reason_elimination" if result.get("reason") == "elimination" \
             else "result.reason_timeout"
         reason = app.assets.text(t(reason_key), "ui", 19, theme.MUTED)
         _center(surface, reason, width // 2, height // 2 - 22)
-        health = result.get("health") or [0, 0]
-        health_label = app.assets.text(
-            t("result.reason_health", a=health[0], b=health[1]), "ui", 17, theme.MUTED)
-        _center(surface, health_label, width // 2, height // 2 + 10)
+        if result.get("reason") != "elimination":
+            health = result.get("health") or [0, 0]
+            health_label = app.assets.text(
+                t("result.reason_health", a=health[0], b=health[1]), "ui", 17, theme.MUTED)
+            _center(surface, health_label, width // 2, height // 2 + 10)
     else:
         # Match verdict: only the score and the number of rounds — health
         # never decides the match, so it must not be shown as its reason.
