@@ -337,6 +337,8 @@ STRINGS: dict[str, dict[str, str]] = {
     "editor.load": S("Load", "Загрузить"),
     "editor.new_map": S("New blank map", "Новая пустая карта"),
     "editor.saved": S("Map saved!", "Карта сохранена!"),
+    "editor.saved_to": S("Saved to {path}", "Сохранено: {path}"),
+    "editor.maps_folder": S("Your maps: {path}", "Твои карты: {path}"),
     "editor.loaded": S("Map loaded", "Карта загружена"),
     "editor.deleted": S("Map deleted", "Карта удалена"),
     "editor.layer_floor": S("Floor", "Пол"),
