@@ -121,7 +121,7 @@ def test_bots_auto_pick_and_move_in_training() -> None:
 
 def test_maps_are_symmetric_connected_and_serialisable() -> None:
     for seed in (42, 777, 2026):
-        _, _, solid = generate_grid(seed)
+        _, _, solid, _, _ = generate_grid(seed)
         assert len(solid) == WORLD_COLS * WORLD_ROWS
         for cy in range(WORLD_ROWS):
             for cx in range(WORLD_COLS):

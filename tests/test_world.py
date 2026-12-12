@@ -10,7 +10,7 @@ from massacre_rush.world import World, _connected, generate_grid
 
 def test_map_is_rotationally_symmetric_and_connected() -> None:
     for seed in (1, 42, 1337, 99991):
-        _, _, solid = generate_grid(seed)
+        _, _, solid, _, _ = generate_grid(seed)
         assert len(solid) == WORLD_COLS * WORLD_ROWS
         for cy in range(WORLD_ROWS):
             for cx in range(WORLD_COLS):

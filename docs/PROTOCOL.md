@@ -106,7 +106,12 @@ to `[]` and drops non-dict entries from untrusted payloads.
 ## Static vs dynamic
 
 The map is a grid of **static** cells (floor art index `f`, wall/prop art
-index `o`, solid flag `s`). It is sent exactly once per round and
+index `o`, solid flag `s`). Each `f`/`o` value packs two bits of quarter-turn
+rotation: `value = index * 4 + rot` (0–3 quarter turns counter-clockwise), so
+path strips, walls and corners can be oriented per cell. The layout itself is
+a hand-designed village (street, paths, houses with furniture, plaza, pond)
+mirrored by 180° rotation for fairness; the seed only varies floor textures.
+It is sent exactly once per round and
 baked into one pygame surface on the client; identical maps reuse the baked
 surface. Snapshots contain
 **only dynamic** entities, so bandwidth stays tiny even with hundreds of

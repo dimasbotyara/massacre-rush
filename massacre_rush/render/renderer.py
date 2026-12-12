@@ -88,16 +88,30 @@ class Renderer:
         width, height = world.cols * TILE_SIZE, world.rows * TILE_SIZE
         surface = pygame.Surface((width, height))
         surface.fill(PAPER)
-        cached: dict[str, pygame.Surface] = {}
-        for cx, cy, floor, overlay, solid in world.cells():
+        cached: dict[tuple[str, int], pygame.Surface] = {}
+
+        def sprite(name: str, rot: int, loader) -> pygame.Surface:
+            # Rotated pieces get their own cache slot; rotate() returns a new
+            # surface so the base sprite stays untouched.
+            key = (name, rot)
+            if key not in cached:
+                base = loader(name)
+                cached[key] = (pygame.transform.rotate(base, rot * 90)
+                               if rot else base)
+            return cached[key]
+
+        for cx, cy, floor, overlay, solid, frot, orot in world.cells():
             pos = (cx * TILE_SIZE, cy * TILE_SIZE)
-            if floor not in cached:
-                cached[floor] = self.assets.tile(floor, TILE_SIZE)
-            surface.blit(cached[floor], pos)
+            surface.blit(
+                sprite(floor, frot, lambda n: self.assets.tile(n, TILE_SIZE)),
+                pos,
+            )
             if overlay:
-                if overlay not in cached:
-                    cached[overlay] = self.assets.image("tiles", overlay, TILE_SIZE)
-                surface.blit(cached[overlay], pos)
+                surface.blit(
+                    sprite(overlay, orot,
+                           lambda n: self.assets.image("tiles", n, TILE_SIZE)),
+                    pos,
+                )
         # hand-drawn arena frame
         pygame.draw.rect(surface, INK, surface.get_rect(), 3)
         return surface
