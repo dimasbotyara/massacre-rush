@@ -283,4 +283,4 @@ python tools/build.py --onedir        # folder build, faster startup
 
 Code: **Apache-2.0** (see [`LICENSE`](LICENSE)). Third-party art, icons and fonts keep their own licenses in `assets/licenses/` (CC0 / ISC / OFL).
 
-**Удачи, бро! 🤗** Have fun and may your builds be legendary. 🟡✨
+Have fun and may your builds be legendary. 🟡✨
