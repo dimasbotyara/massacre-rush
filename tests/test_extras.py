@@ -1,14 +1,11 @@
-"""Extra content: scoreboard stats, kill feed, assists, bots and biomes."""
+"""Extra content: scoreboard stats, kill feed, assists, bots and arena art."""
 
 from __future__ import annotations
 
 import math
 from pathlib import Path
 
-import pytest
-
 from massacre_rush.constants import (
-    BIOME_ORDER,
     DT,
     KILL_ICONS,
     TEAM_A,
@@ -17,7 +14,7 @@ from massacre_rush.constants import (
 )
 from massacre_rush.simulation import Simulation
 from massacre_rush.world import (
-    BIOME_PALETTES,
+    ARENA_ART,
     FLOOR_ART,
     OVERLAY_ART,
     WORLD_COLS,
@@ -122,39 +119,38 @@ def test_bots_auto_pick_and_move_in_training() -> None:
     assert bot.bot_skill > 0.8
 
 
-@pytest.mark.parametrize("biome", BIOME_ORDER)
-def test_biome_maps_are_symmetric_connected_and_serialisable(biome: str) -> None:
-    _, _, solid = generate_grid(42, biome=biome)
-    assert len(solid) == WORLD_COLS * WORLD_ROWS
-    for cy in range(WORLD_ROWS):
-        for cx in range(WORLD_COLS):
-            mirror = (WORLD_ROWS - 1 - cy) * WORLD_COLS + (WORLD_COLS - 1 - cx)
-            assert solid[cy * WORLD_COLS + cx] == solid[mirror]
-    assert _connected(solid, WORLD_COLS, WORLD_ROWS,
-                      (2, WORLD_ROWS // 2), (WORLD_COLS - 3, WORLD_ROWS // 2))
-    world = World(seed=42, biome=biome)
-    payload = world.to_dict()
-    assert payload["b"] == biome
-    restored = World.from_dict(payload)
-    assert restored.biome == biome
-    assert restored.cache_key() == world.cache_key()
-    assert restored.floors == world.floors
+def test_maps_are_symmetric_connected_and_serialisable() -> None:
+    for seed in (42, 777, 2026):
+        _, _, solid, _, _ = generate_grid(seed)
+        assert len(solid) == WORLD_COLS * WORLD_ROWS
+        for cy in range(WORLD_ROWS):
+            for cx in range(WORLD_COLS):
+                mirror = (WORLD_ROWS - 1 - cy) * WORLD_COLS + (WORLD_COLS - 1 - cx)
+                assert solid[cy * WORLD_COLS + cx] == solid[mirror]
+        assert _connected(solid, WORLD_COLS, WORLD_ROWS,
+                          (2, WORLD_ROWS // 2), (WORLD_COLS - 3, WORLD_ROWS // 2))
+        world = World(seed=seed)
+        payload = world.to_dict()
+        assert "b" not in payload, "biomes are gone; the map payload must not carry one"
+        restored = World.from_dict(payload)
+        assert restored.cache_key() == world.cache_key()
+        assert restored.floors == world.floors
 
 
-def test_biome_palettes_and_kill_icons_exist() -> None:
-    assert set(BIOME_PALETTES) == set(BIOME_ORDER)
+def test_arena_art_and_kill_icons_exist() -> None:
     root = Path(__file__).resolve().parents[1] / "assets"
-    for palette in BIOME_PALETTES.values():
-        assert palette["floors"] and palette["walls"] and palette["props"]
-        assert len(palette["bg"]) == 3
-        floor_names = tuple(palette["floors"]) + tuple(palette["accents"])
-        overlay_names = (tuple(palette["walls"]) + tuple(palette["props"])
-                         + tuple(palette["decor"]))
-        assert all(name in FLOOR_ART for name in floor_names)
-        assert all(name in OVERLAY_ART for name in overlay_names)
-        for name in floor_names + overlay_names:
-            assert (root / "2d" / "tiles" / f"{name}.png").is_file(), \
-                f"missing separate tile art: {name}"
+    pack = root / "kenney_scribble-dungeons" / "PNG" / "Default (64px)"
+    floor_names = tuple(ARENA_ART["floors"]) + tuple(ARENA_ART["accents"])
+    overlay_names = (tuple(ARENA_ART["walls"]) + tuple(ARENA_ART["props"])
+                     + tuple(ARENA_ART["decor"]))
+    assert all(name in FLOOR_ART for name in floor_names)
+    assert all(name in OVERLAY_ART for name in overlay_names)
+    for name in floor_names + overlay_names:
+        assert (pack / f"{name}.png").is_file(), \
+            f"missing individual pack art: {name}"
+    for color in ("green", "yellow", "red", "purple"):
+        assert (pack / "Characters" / f"{color}_character.png").is_file()
+        assert (pack / "Characters" / f"{color}_hand.png").is_file()
     icon_root = root / "ui" / "icons"
     for icon in set(KILL_ICONS.values()):
         assert (icon_root / f"{icon}.png").is_file(), f"missing kill icon {icon}"
@@ -175,13 +171,13 @@ def test_audio_assets_and_mixer_are_still_deferred() -> None:
         assert "play_music" not in source
 
 
-def test_static_layer_changes_with_biome(headless_display) -> None:
+def test_static_layer_rebakes_per_map(headless_display) -> None:
     from massacre_rush.render import AssetStore, Renderer
 
     assets = AssetStore()
     renderer = Renderer(assets)
-    renderer.set_map(World(seed=777, biome="dungeon").to_dict())
-    dungeon = renderer.static
-    assert dungeon is not None
-    renderer.set_map(World(seed=777, biome="ember").to_dict())
-    assert renderer.static is not dungeon
+    renderer.set_map(World(seed=777).to_dict())
+    first = renderer.static
+    assert first is not None
+    renderer.set_map(World(seed=778).to_dict())
+    assert renderer.static is not first

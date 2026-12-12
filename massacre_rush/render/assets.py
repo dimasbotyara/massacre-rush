@@ -15,13 +15,17 @@ Asset paths work both from a source checkout and from a PyInstaller bundle
 from __future__ import annotations
 
 import functools
+import math
 import sys
 from pathlib import Path
 
 import pygame
 
 FONTS = {
-    # "title"/"ui"/"wide" all contain the complete Cyrillic range.
+    # Press Start 2P, Rubik Pixels and Dot Gothic 16 cover the complete
+    # Cyrillic range.  Press Start 2P renders Cyrillic cleanly and matches the
+    # title style, so text() routes every Cyrillic string to it; Latin UI text
+    # keeps the friendlier Pixelify Sans look.
     "title": "PressStart2P-Regular.ttf",
     "ui": "DotGothic16-Regular.ttf",
     # Pixelify Sans is lovely for Latin but its upstream TTF lacks О and П;
@@ -31,6 +35,14 @@ FONTS = {
     # Latin/numbers only — never used for translated strings (see text()).
     "numbers": "Silkscreen-Regular.ttf",
 }
+
+# The one and only art source: individual PNGs of Kenney's Scribble Dungeons
+# (``Default (64px)``).  Nothing is ever sliced out of composite sheets and no
+# sprite is tinted or recoloured — see Sample.png for the intended look.
+PACK = "kenney_scribble-dungeons/PNG/Default (64px)"
+CHARACTER_COLORS = ("green", "yellow", "red", "purple")
+# Cosmetic held weapon per character, straight from the pack's Items folder.
+CHARACTER_WEAPONS = ("weapon_sword", "weapon_bow", "weapon_staff", "weapon_axe")
 
 
 def _has_cyrillic(value: str) -> bool:
@@ -63,10 +75,13 @@ class AssetStore:
     @functools.lru_cache(maxsize=512)
     def image(self, category: str, name: str,
               size: int | tuple[int, int] | None = None) -> pygame.Surface:
-        path = self.root / "2d" / category / f"{name}.png"
+        pack = self.root / PACK
+        base = {"characters": pack / "Characters",
+                "items": pack / "Items"}.get(category, pack)
+        path = base / f"{name}.png"
         if not path.is_file():
-            # props and walls are also duplicated in the curated tiles folder
-            path = self.root / "2d" / "tiles" / f"{name}.png"
+            # some names live at the pack root regardless of category
+            path = pack / f"{name}.png"
         if not path.is_file():
             return self.placeholder(size or 32)
         surface = pygame.image.load(str(path))
@@ -89,17 +104,52 @@ class AssetStore:
         return self.image("tiles", name, size)
 
     def character(self, index: int, size: int = 48) -> pygame.Surface:
-        names = ("green_character", "yellow_character",
-                 "red_character", "purple_character")
-        return self.image("characters", names[index % len(names)], size)
+        name = f"{CHARACTER_COLORS[index % len(CHARACTER_COLORS)]}_character"
+        return self.image("characters", name, size)
+
+    def hand(self, index: int, size: int = 20) -> pygame.Surface:
+        name = f"{CHARACTER_COLORS[index % len(CHARACTER_COLORS)]}_hand"
+        return self.image("characters", name, size)
+
+    def weapon(self, index: int, size: int = 36) -> pygame.Surface:
+        name = CHARACTER_WEAPONS[index % len(CHARACTER_WEAPONS)]
+        return self.image("items", name, size)
 
     def crosshair(self, index: int = 0, size: int = 36,
                   color: tuple[int, int, int] = (255, 255, 255)) -> pygame.Surface:
-        files = sorted((self.root / "2d" / "crosshairs").glob("crosshair-*.png"))
-        if not files:
-            return self.placeholder(size)
-        base = self.image("crosshairs", files[index % len(files)].stem, size)
-        return self.tint(base, color)
+        """Procedurally drawn aim reticles (kept out of the art pack so they
+        can be coloured per player without tinting any Kenney sprite)."""
+        surface = pygame.Surface((size, size), pygame.SRCALPHA)
+        cx = cy = size / 2
+        style = index % 4
+        radius = size * 0.38
+        if style == 0:                      # open circle + ticks
+            pygame.draw.circle(surface, color, (cx, cy), radius, max(2, size // 16))
+            for angle in (0, math.pi / 2, math.pi, 3 * math.pi / 2):
+                x2, y2 = cx + math.cos(angle) * radius * 1.35, cy + math.sin(angle) * radius * 1.35
+                x1, y1 = cx + math.cos(angle) * radius * 1.1, cy + math.sin(angle) * radius * 1.1
+                pygame.draw.line(surface, color, (x1, y1), (x2, y2), max(2, size // 16))
+        elif style == 1:                    # cross with a gap
+            gap = radius * 0.45
+            length = radius * 1.35
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                pygame.draw.line(surface, color,
+                                 (cx + dx * gap, cy + dy * gap),
+                                 (cx + dx * length, cy + dy * length),
+                                 max(2, size // 14))
+        elif style == 2:                    # diamond
+            pygame.draw.polygon(surface, color, [
+                (cx, cy - radius), (cx + radius, cy),
+                (cx, cy + radius), (cx - radius, cy)], max(2, size // 16))
+            pygame.draw.circle(surface, color, (cx, cy), max(1, size // 12))
+        else:                               # corner brackets
+            arm = radius * 0.55
+            for sx, sy in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+                x, y = cx + sx * radius, cy + sy * radius
+                pygame.draw.line(surface, color, (x - sx * arm, y), (x, y), max(2, size // 14))
+                pygame.draw.line(surface, color, (x, y - sy * arm), (x, y), max(2, size // 14))
+            pygame.draw.circle(surface, color, (cx, cy), max(1, size // 12))
+        return surface
 
     # -- icons -------------------------------------------------------------
     @functools.lru_cache(maxsize=256)
@@ -155,12 +205,15 @@ class AssetStore:
     def text(self, value: str, key: str = "ui", size: int = 20,
              color: tuple[int, int, int] = (232, 236, 255),
              shadow: bool = False) -> pygame.Surface:
-        # Font fallback: never draw Cyrillic with a Latin-only font, and use
-        # the prettier Pixelify Sans for Latin-only UI text.
+        # Font fallback: never draw Cyrillic with a Latin-only font.  Cyrillic
+        # goes to Press Start 2P (crisp, complete, title-like); Latin-only UI
+        # text keeps the prettier Pixelify Sans.
         cyrillic = _has_cyrillic(value)
         if key == "numbers" and cyrillic:
-            key = "ui"
-        elif key == "ui" and not cyrillic:
+            key = "title"
+        elif key in ("ui", "soft") and cyrillic:
+            key = "title"
+        elif key == "ui":
             key = "soft"
         font = self.font(key, size)
         surface = font.render(value, True, color)
@@ -203,7 +256,7 @@ class AssetStore:
 
     # -- misc --------------------------------------------------------------
     def available_crosshairs(self) -> int:
-        return len(list((self.root / "2d" / "crosshairs").glob("*.png")))
+        return 4
 
     def clear_caches(self) -> None:
         for name in ("image", "placeholder", "_icon_base", "icon", "text", "wrap"):

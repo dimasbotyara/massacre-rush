@@ -10,7 +10,7 @@ from massacre_rush.world import World, _connected, generate_grid
 
 def test_map_is_rotationally_symmetric_and_connected() -> None:
     for seed in (1, 42, 1337, 99991):
-        _, _, solid = generate_grid(seed)
+        _, _, solid, _, _ = generate_grid(seed)
         assert len(solid) == WORLD_COLS * WORLD_ROWS
         for cy in range(WORLD_ROWS):
             for cx in range(WORLD_COLS):
@@ -18,6 +18,26 @@ def test_map_is_rotationally_symmetric_and_connected() -> None:
                 assert solid[cy * WORLD_COLS + cx] == solid[mirror]
         assert _connected(solid, WORLD_COLS, WORLD_ROWS,
                           (2, WORLD_ROWS // 2), (WORLD_COLS - 3, WORLD_ROWS // 2))
+
+
+def test_fixed_map_uses_no_randomness_and_is_fair() -> None:
+    from massacre_rush.world import generate_fixed_grid
+
+    first = generate_fixed_grid(0)
+    assert first == generate_fixed_grid(12345), \
+        "the hand-built map must ignore the seed entirely"
+    _, _, solid, _, _ = first
+    assert len(solid) == WORLD_COLS * WORLD_ROWS
+    for cy in range(WORLD_ROWS):
+        for cx in range(WORLD_COLS):
+            mirror = (WORLD_ROWS - 1 - cy) * WORLD_COLS + (WORLD_COLS - 1 - cx)
+            assert solid[cy * WORLD_COLS + cx] == solid[mirror]
+    assert _connected(solid, WORLD_COLS, WORLD_ROWS,
+                      (2, WORLD_ROWS // 2), (WORLD_COLS - 3, WORLD_ROWS // 2))
+    world = World(seed=0, fixed=True)
+    for team in (0, 1):
+        for x, y in world.spawn_points(team, 2):
+            assert not world.collides(x, y, 19)
 
 
 def test_border_is_solid_and_spawns_are_free() -> None:

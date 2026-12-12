@@ -11,7 +11,7 @@ Everything is JSON. Times are seconds, positions are pixels.
 | C→S | `auth` | `{name, token, room}` — sent on every (re)connect |
 | S→C | `welcome` | `{id, token, room, version, server, time, resumed?, spectating?}` |
 | C→S | `room:list` | `{}` |
-| S→C | `room:list` | `{rooms: [{code, name, mode, players, max, private, phase, round, rounds, biome, training, spectators}], server, version}` |
+| S→C | `room:list` | `{rooms: [{code, name, mode, players, max, private, phase, round, rounds, training, spectators}], server, version}` |
 | C→S | `room:create` | `{settings: GameSettings, name}` |
 | C→S | `room:join` | `{code, name, token?}` — a valid token **resumes** instead |
 | C→S | `room:spectate` | `{code, name}` — camera-only, allowed even during `fighting`; `MAX_SPECTATORS = 8` |
@@ -25,7 +25,7 @@ Everything is JSON. Times are seconds, positions are pixels.
 | C→S | `game:pick` | `{id: "upgrade_id"}` |
 | S→C | `game:draft` | `{round, cards[], done, total, remaining, build, flags, solo}` — **private per player**; bots auto-pick server-side |
 | C→S | `game:input` | `{m:[mx,my], a:[ax,ay], f:shoot, d:dash, s:seq}` — 30 Hz; spectators' input is ignored |
-| S→C | `game:map` | `{seed, cols, rows, f[], o[], s[], b}` — static map, **once per round**; `b` is the biome |
+| S→C | `game:map` | `{seed, cols, rows, f[], o[], s[]}` — static map, **once per round** |
 | S→C | `game:snapshot` | compact dynamic state, 15 Hz (see below) |
 | S→C | `game:event` | `{e: [...], t}` — shots, hits, kills, explosions, zone stages. Kill events also carry `{by, w, i, k, v}` |
 | S→C | `game:phase` | `{phase, round, scores}` |
@@ -49,13 +49,13 @@ In addition to the original fields (`mode`, `rounds`, `round_time`,
 
 ```jsonc
 {
-  "biome": "dungeon",          // dungeon | meadow | frost | ember
   "training": false,           // fill empty slots with server-side bots
   "bot_difficulty": "normal"   // easy | normal | hard
 }
 ```
 
-`GameSettings.from_dict()` validates all three and falls back to
+Unknown keys (for example the removed `biome`) are ignored.
+`GameSettings.from_dict()` validates both and falls back to
 `dungeon / false / normal`. Biome only changes art and tinting; collision,
 spawns and rotational symmetry are identical.
 
@@ -106,9 +106,17 @@ to `[]` and drops non-dict entries from untrusted payloads.
 ## Static vs dynamic
 
 The map is a grid of **static** cells (floor art index `f`, wall/prop art
-index `o`, solid flag `s`, biome `b`). It is sent exactly once per round and
-baked into one pygame surface on the client; the cache key includes the biome
-so each of the four themes is baked at most once per round. Snapshots contain
+index `o`, solid flag `s`). Each `f`/`o` value packs two bits of quarter-turn
+rotation: `value = index * 4 + rot` (0–3 quarter turns counter-clockwise), so
+path strips, walls and corners can be oriented per cell. The default map is a
+**hand-built village** (street, paths, four houses with furniture, ponds) —
+byte-identical every match, `seed` 0. Hosts may switch to generated maps in
+the lobby: `map_mode` is `"fixed"` (default), `"random"` (a fresh seeded map
+every round) or `"custom"` (one map per match from `map_seed` — arbitrary
+text, letters included, hashed to a 31-bit seed). Every generated map is
+mirrored by 180° rotation for fairness. It is sent exactly once per round and
+baked into one pygame surface on the client; identical maps reuse the baked
+surface. Snapshots contain
 **only dynamic** entities, so bandwidth stays tiny even with hundreds of
 bullets. Clients blend the last two snapshots (one snapshot of latency) for
 smooth 60 FPS motion from 15 Hz state; large jumps such as respawns, dashes,

@@ -4,8 +4,14 @@ The map is a grid of **static** cells (floor art + wall/prop art + solid flag).
 It is generated once per round from a seed, serialised to clients once, and
 baked into a single pygame surface there.  Nothing static is ever re-sent in
 the 15 Hz snapshots — only dynamic entities (players, bullets, orbs, zone) are.
-The generator uses 180-degree rotational symmetry so neither team gets a
-better side, and verifies connectivity with a flood fill.
+
+Maps are HAND-DESIGNED village layouts — a real street with paths (тропинки),
+four houses with doors and furniture, a plaza with campfires, a pond with a
+bridge, trees along the lanes — not random scatter.  Every placement goes
+through a mirroring helper, so the arena is always rotationally symmetric
+between the two team sides.  Art comes from the Kenney "Scribble Dungeons"
+pack and is never tinted; pieces are rotated at bake time and the wire format
+stores ``index * 4 + quarter-turns`` per cell.
 """
 
 from __future__ import annotations
@@ -22,82 +28,36 @@ from .constants import (
     WORLD_H,
     WORLD_ROWS,
     WORLD_W,
-    normalize_biome,
 )
 
+# --- art vocabulary (names = files in the scribble pack root) ---------------
 FLOOR_ART = (
     "tile", "tiles", "tiles_center", "tiles_corner", "tiles_cracked",
-    "tiles_decorative", "planks", "wood", "carpet", "path", "grass",
-    "puddle", "water",
+    "tiles_decorative", "wood", "planks", "carpet", "grass", "water",
+    "puddle", "floor_path", "floor_path_crossing", "floor_door_open",
+    "floor_arrow_head",
 )
-WALL_ART = ("wall", "wall_damaged", "wall_demolished", "wall_edge", "wall_half")
+WALL_ART = ("wall", "wall_corner", "wall_edge", "wall_half", "inner_round")
 PROP_ART = (
-    "crate", "crate_small", "barrel", "barrels", "barrels_stacked", "chest",
-    "table", "chair", "campfire", "coffin", "tree", "plants", "cart",
-    "door_closed", "door_open",
+    "bed", "bed_luxurious", "chest", "coffin", "crate", "crate_small",
+    "barrel", "barrels", "barrels_stacked", "chair", "tree",
 )
-SOLID_PROPS = frozenset(PROP_ART) - frozenset(("campfire", "plants"))
-DECOR_ART = ("trapdoor_round", "trapdoor_square", "arrow", "arrow_circle",
-             "arrow_head", "doorway", "dragon")
+DECOR_ART = ("campfire", "plants", "bridge", "doorway", "dragon")
+SOLID_PROPS = frozenset(PROP_ART) | frozenset(WALL_ART)
 OVERLAY_ART = ("",) + WALL_ART + PROP_ART + DECOR_ART
 ART_INDEX = {name: index for index, name in enumerate(OVERLAY_ART)}
+FLOOR_INDEX = {name: index for index, name in enumerate(FLOOR_ART)}
 
-# Four visual themes built from the *same* individual Kenney PNGs.  Only the
-# subsets of art and the tint palette change; map generation and collision stay
-# identical, so every biome remains fair and rotationally symmetric.
-BIOME_PALETTES: dict[str, dict[str, Any]] = {
-    "dungeon": {
-        "floors": FLOOR_ART[:8],
-        "accents": ("carpet", "planks", "wood", "puddle", "water"),
-        "walls": WALL_ART,
-        "props": ("crate", "crate_small", "barrel", "barrels", "chest",
-                  "table", "chair", "coffin", "cart", "door_closed"),
-        "decor": ("campfire", "plants", "trapdoor_round", "trapdoor_square"),
-        "bg": (22, 26, 40),
-        "floor_tint": (58, 68, 94),
-        "wall_tint": (128, 141, 178),
-        "prop_tint": (188, 143, 96),
-        "decor_tint": (110, 126, 160),
-    },
-    "meadow": {
-        "floors": ("grass", "path", "tile", "tiles", "planks", "wood", "puddle", "water"),
-        "accents": ("grass", "path", "puddle", "water", "carpet"),
-        "walls": ("wall", "wall_half", "wall_damaged"),
-        "props": ("tree", "crate", "crate_small", "barrel", "cart", "door_closed"),
-        "decor": ("plants", "campfire", "trapdoor_square"),
-        "bg": (18, 34, 28),
-        "floor_tint": (92, 132, 86),
-        "wall_tint": (132, 156, 118),
-        "prop_tint": (150, 190, 104),
-        "decor_tint": (120, 190, 130),
-    },
-    "frost": {
-        "floors": ("tile", "tiles", "tiles_center", "tiles_cracked", "water",
-                   "puddle", "path", "planks"),
-        "accents": ("water", "puddle", "tiles_cracked", "carpet", "path"),
-        "walls": ("wall", "wall_edge", "wall_half", "wall_damaged"),
-        "props": ("crate", "crate_small", "barrel", "barrels", "chest", "coffin"),
-        "decor": ("campfire", "plants", "trapdoor_round"),
-        "bg": (18, 30, 46),
-        "floor_tint": (126, 166, 202),
-        "wall_tint": (170, 208, 236),
-        "prop_tint": (138, 190, 224),
-        "decor_tint": (150, 220, 244),
-    },
-    "ember": {
-        "floors": ("tiles_cracked", "tiles_decorative", "path", "wood", "planks",
-                   "carpet", "water", "puddle"),
-        "accents": ("tiles_cracked", "path", "puddle", "water", "wood"),
-        "walls": ("wall", "wall_damaged", "wall_demolished", "wall_half"),
-        "props": ("barrel", "barrels", "barrels_stacked", "crate", "crate_small",
-                  "cart", "coffin"),
-        "decor": ("campfire", "dragon", "trapdoor_round"),
-        "bg": (38, 20, 22),
-        "floor_tint": (128, 78, 68),
-        "wall_tint": (188, 112, 92),
-        "prop_tint": (220, 142, 88),
-        "decor_tint": (238, 154, 92),
-    },
+# One arena style — the scribble-dungeon look of ``Sample.png``: white paper,
+# hand-drawn black outlines, sparse colour.  Art comes straight from the
+# individual PNGs of ``assets/kenney_scribble-dungeons/PNG/Default (64px)`` and
+# is never tinted or recoloured.
+ARENA_ART: dict[str, tuple[str, ...]] = {
+    "floors": FLOOR_ART[:6],
+    "accents": FLOOR_ART[6:],
+    "walls": WALL_ART,
+    "props": PROP_ART,
+    "decor": DECOR_ART,
 }
 
 
@@ -108,16 +68,19 @@ class World:
     seed: int
     cols: int = WORLD_COLS
     rows: int = WORLD_ROWS
-    biome: str = "dungeon"
     floors: list[str] | None = None
     overlays: list[str] | None = None
     solid: list[bool] | None = None
+    frot: list[int] | None = None
+    orot: list[int] | None = None
+    fixed: bool = False
 
     def __post_init__(self) -> None:
-        self.biome = normalize_biome(self.biome)
-        if self.floors is None or self.overlays is None or self.solid is None:
-            self.floors, self.overlays, self.solid = generate_grid(
-                self.seed, self.cols, self.rows, self.biome)
+        if (self.floors is None or self.overlays is None or self.solid is None
+                or self.frot is None or self.orot is None):
+            maker = generate_fixed_grid if self.fixed else generate_grid
+            self.floors, self.overlays, self.solid, self.frot, self.orot = maker(
+                self.seed, self.cols, self.rows)
 
     # -- indexing ----------------------------------------------------------
     def index(self, cx: int, cy: int) -> int:
@@ -143,12 +106,15 @@ class World:
         assert self.overlays is not None
         return self.overlays[self.index(cx, cy)] if self.in_bounds(cx, cy) else "wall"
 
-    def cells(self) -> Iterable[tuple[int, int, str, str, bool]]:
-        assert self.floors is not None and self.overlays is not None and self.solid is not None
+    def cells(self) -> Iterable[tuple[int, int, str, str, bool, int, int]]:
+        assert self.floors is not None and self.overlays is not None
+        assert self.solid is not None and self.frot is not None
+        assert self.orot is not None
         for cy in range(self.rows):
             for cx in range(self.cols):
                 i = self.index(cx, cy)
-                yield cx, cy, self.floors[i], self.overlays[i], self.solid[i]
+                yield (cx, cy, self.floors[i], self.overlays[i], self.solid[i],
+                       self.frot[i], self.orot[i])
 
     # -- collision ---------------------------------------------------------
     def collides(self, x: float, y: float, radius: float) -> bool:
@@ -252,16 +218,19 @@ class World:
 
     # -- network -----------------------------------------------------------
     def to_dict(self) -> dict[str, Any]:
-        assert self.floors is not None and self.overlays is not None and self.solid is not None
-        floor_index = {name: i for i, name in enumerate(FLOOR_ART)}
+        assert self.floors is not None and self.overlays is not None
+        assert self.solid is not None and self.frot is not None
+        assert self.orot is not None
         return {
             "seed": self.seed,
             "cols": self.cols,
             "rows": self.rows,
-            "b": self.biome,
-            # compact, sent exactly once per round
-            "f": [floor_index.get(name, 0) for name in self.floors],
-            "o": [ART_INDEX.get(name, 0) for name in self.overlays],
+            # compact, sent exactly once per round; each index carries two
+            # bits of quarter-turn rotation (index * 4 + rot)
+            "f": [FLOOR_INDEX.get(name, 0) * 4 + (self.frot[i] & 3)
+                  for i, name in enumerate(self.floors)],
+            "o": [ART_INDEX.get(name, 0) * 4 + (self.orot[i] & 3)
+                  for i, name in enumerate(self.overlays)],
             "s": [1 if flag else 0 for flag in self.solid],
         }
 
@@ -269,91 +238,173 @@ class World:
     def from_dict(cls, raw: dict[str, Any]) -> "World":
         cols = int(raw.get("cols", WORLD_COLS))
         rows = int(raw.get("rows", WORLD_ROWS))
-        biome = normalize_biome(raw.get("b", "dungeon"))
-        floors = [FLOOR_ART[i] if 0 <= i < len(FLOOR_ART) else "tile"
-                  for i in raw.get("f", [])]
-        overlays = [OVERLAY_ART[i] if 0 <= i < len(OVERLAY_ART) else ""
-                    for i in raw.get("o", [])]
+        f_raw = raw.get("f", [])
+        o_raw = raw.get("o", [])
+        floors = [FLOOR_ART[i // 4] if 0 <= i // 4 < len(FLOOR_ART) else "tile"
+                  for i in f_raw]
+        overlays = [OVERLAY_ART[i // 4] if 0 <= i // 4 < len(OVERLAY_ART) else ""
+                    for i in o_raw]
+        frot = [i & 3 for i in f_raw]
+        orot = [i & 3 for i in o_raw]
         solid = [bool(v) for v in raw.get("s", [])]
         size = cols * rows
         if len(floors) != size or len(overlays) != size or len(solid) != size:
-            return cls(seed=int(raw.get("seed", 0)), biome=biome)
+            return cls(seed=int(raw.get("seed", 0)))
         return cls(seed=int(raw.get("seed", 0)), cols=cols, rows=rows,
-                   biome=biome, floors=floors, overlays=overlays, solid=solid)
+                   floors=floors, overlays=overlays, solid=solid,
+                   frot=frot, orot=orot)
 
-    def cache_key(self) -> tuple[int, int, int, str]:
-        return self.seed, self.cols, self.rows, self.biome
+    def cache_key(self) -> tuple[int, int, int]:
+        return self.seed, self.cols, self.rows
 
+
+# ---------------------------------------------------------------------------
+# Grid generation: a symmetric hand-designed village.
+# ---------------------------------------------------------------------------
 
 def generate_grid(seed: int, cols: int = WORLD_COLS,
-                  rows: int = WORLD_ROWS,
-                  biome: str = "dungeon") -> tuple[list[str], list[str], list[bool]]:
-    """Build a connected, rotationally symmetric arena from individual tiles."""
+                  rows: int = WORLD_ROWS) -> tuple[list[str], list[str], list[bool], list[int], list[int]]:
+    """Build the village arena: street, paths, houses, plaza, pond.
+
+    Everything is placed through ``put``, which writes the piece and its
+    180-degree mirrored twin (with two extra quarter turns), so the map is
+    always rotationally symmetric.  ``seed`` only varies the floor textures;
+    the layout itself is a fixed, deliberate design.
+    """
     rng = random.Random(seed)
-    palette = BIOME_PALETTES[normalize_biome(biome)]
     size = cols * rows
-    floors = [rng.choice(palette["floors"]) for _ in range(size)]
+    floors = ["tile"] * size
     overlays = [""] * size
     solid = [False] * size
+    frot = [0] * size
+    orot = [0] * size
+
+    protected = _protected_cells(cols, rows)
+    s1, s2 = rows // 2 - 1, rows // 2  # the two street rows (9, 10)
 
     def idx(cx: int, cy: int) -> int:
         return cy * cols + cx
 
-    def place(cx: int, cy: int, art: str, is_solid: bool = True) -> None:
-        i = idx(cx, cy)
-        overlays[i] = art
-        solid[i] = is_solid
+    def put(px: int, py: int, *, floor: str | None = None, frot_: int = 0,
+            overlay: str | None = None, orot_: int = 0,
+            solid_: bool | None = None) -> None:
+        """Place art at (px, py) and its 180-degree mirror twin.
 
-    def mirrored(cx: int, cy: int) -> tuple[int, int]:
-        return cols - 1 - cx, rows - 1 - cy
+        The twin gets two extra quarter turns so rotated pieces stay
+        consistent under the rotation.  Solid placements are refused in the
+        protected spawn/centre cells.
+        """
+        spots = [(px, py, 0)]
+        mx, my = cols - 1 - px, rows - 1 - py
+        if (mx, my) != (px, py):
+            spots.append((mx, my, 2))
+        for qx, qy, dr in spots:
+            i = idx(qx, qy)
+            if floor is not None:
+                floors[i] = floor
+                frot[i] = (frot_ + dr) & 3
+            if overlay is not None:
+                overlays[i] = overlay
+                orot[i] = (orot_ + dr) & 3
+            if solid_ is not None and (not solid_ or (qx, qy) not in protected):
+                solid[i] = solid_
 
-    # 1. Indestructible border.
-    for cx in range(cols):
-        for cy in (0, rows - 1):
-            place(cx, cy, "wall")
+    # 0. Base floor: stone tiling, texture varies per mirrored pair.
     for cy in range(rows):
-        for cx in (0, cols - 1):
-            place(cx, cy, "wall")
+        for cx in range(cols):
+            if (cx, cy) > (cols - 1 - cx, rows - 1 - cy):
+                continue
+            put(cx, cy, floor=rng.choice(ARENA_ART["floors"]))
 
-    # 2. Rotationally symmetric cover clusters.  Only the upper half is
-    #    generated; the mirror is applied automatically.
-    protected = _protected_cells(cols, rows)
-    clusters = 13 + rng.randint(0, 5)
-    for _ in range(clusters):
-        ox = rng.randint(3, cols - 4)
-        oy = rng.randint(2, rows // 2)
-        length = rng.randint(1, 4)
-        horizontal = rng.random() < 0.5
-        wallish = rng.random() < 0.55
-        art = rng.choice(palette["walls"] if wallish else palette["props"])
-        for step in range(length):
-            cx = ox + (step if horizontal else 0)
-            cy = oy + (0 if horizontal else step)
-            for px, py in ((cx, cy), mirrored(cx, cy)):
-                if (px, py) in protected or not (1 <= px < cols - 1 and 1 <= py < rows - 1):
-                    continue
-                place(px, py, art, True)
+    # 1. Indestructible border: straight walls plus oriented corners.
+    for cx in range(1, cols - 1):
+        put(cx, 0, overlay="wall", orot_=0, solid_=True)
+    for cy in range(1, rows - 1):
+        put(0, cy, overlay="wall", orot_=1, solid_=True)
+    put(0, 0, overlay="wall_corner", orot_=0, solid_=True)            # top-left
+    put(cols - 1, 0, overlay="wall_corner", orot_=3, solid_=True)     # top-right
 
-    # 3. A few purely decorative (non-solid) props, mirrored in pairs.
-    for _ in range(16):
-        cx, cy = rng.randint(2, cols - 3), rng.randint(2, rows - 3)
-        decor = rng.choice(palette["decor"])
-        for px, py in ((cx, cy), mirrored(cx, cy)):
-            i = idx(px, py)
-            if not solid[i] and overlays[i] == "":
-                overlays[i] = decor
+    # 2. The main street: a two-row path strip across the whole map.
+    for cx in range(1, cols - 1):
+        put(cx, s1, floor="floor_path", frot_=1)  # horizontal strip
+        put(cx, s2, floor="floor_path", frot_=1)
 
-    # 4. Keep a rotationally symmetric middle lane open so fights can happen.
-    #    With 20 rows, rows 8..11 map onto 11..8 under a 180-degree rotation.
-    lane = range(rows // 2 - 2, rows // 2 + 2)
-    for cy in lane:
-        for cx in range(1, cols - 1):
-            i = idx(cx, cy)
-            if (cx, cy) not in protected:
-                overlays[i] = ""
-                solid[i] = False
+    # 3. Vertical lanes (flank routes + the central pair through the plaza).
+    lanes = (2, cols // 2 - 1, cols // 2, cols - 3)
+    for lx in lanes:
+        for cy in range(1, rows - 1):
+            put(lx, cy, floor="floor_path", frot_=0)  # vertical strip
+        put(lx, s1, floor="floor_path_crossing")
+        put(lx, s2, floor="floor_path_crossing")
 
-    # 5. Guarantee a path between the two spawn areas (flood fill, carve if needed).
+    # 4. Four houses (two footprints; put() builds the mirrored twins).
+    def house(hx: int, hy: int, variant: int) -> None:
+        hw, hh = 7, 5
+        door_x = hx + 3
+        # corners: the corner art is a Γ (top + left arms); rotated 180
+        # degrees by put(), it becomes the matching ┘ for the twin house
+        put(hx, hy, overlay="wall_corner", orot_=0, solid_=True)
+        put(hx + hw - 1, hy, overlay="wall_corner", orot_=0, solid_=True)
+        put(hx, hy + hh - 1, overlay="wall_corner", orot_=0, solid_=True)
+        put(hx + hw - 1, hy + hh - 1, overlay="wall_corner", orot_=0, solid_=True)
+        # straight walls, leaving the door gap on the street side
+        for cx in range(hx + 1, hx + hw - 1):
+            put(cx, hy, overlay="wall", orot_=0, solid_=True)
+            if cx != door_x:
+                put(cx, hy + hh - 1, overlay="wall", orot_=0, solid_=True)
+        for cy in range(hy + 1, hy + hh - 1):
+            put(hx, cy, overlay="wall", orot_=1, solid_=True)
+            put(hx + hw - 1, cy, overlay="wall", orot_=1, solid_=True)
+        # interior: wooden floor with a rug down the middle
+        for cy in range(hy + 1, hy + hh - 1):
+            for cx in range(hx + 1, hx + hw - 1):
+                put(cx, cy, floor="wood")
+        for cx in (door_x - 1, door_x, door_x + 1):
+            put(cx, hy + 2, floor="carpet")
+        # furniture against the walls (solid cover)
+        if variant == 0:
+            pieces = (("bed", hx + 1, hy + 1), ("chest", hx + 5, hy + 1),
+                      ("barrels", hx + 1, hy + 3), ("crate_small", hx + 5, hy + 3))
+        else:
+            pieces = (("bed_luxurious", hx + 1, hy + 1), ("coffin", hx + 5, hy + 1),
+                      ("crate", hx + 1, hy + 3), ("barrel", hx + 5, hy + 3))
+        for art, cx, cy in pieces:
+            put(cx, cy, overlay=art, orot_=0, solid_=True)
+        put(door_x, hy + 2, overlay="chair", orot_=0, solid_=True)
+        # open door in the street-side wall + path from door to the street
+        put(door_x, hy + hh - 1, floor="floor_door_open", overlay="",
+            solid_=False)
+        for cy in range(hy + hh, s1):
+            put(door_x, cy, floor="floor_path", frot_=0)
+        put(door_x, s1, floor="floor_path_crossing")  # T-junction at the street
+
+    house(6, 1, 0)                 # top-left; put() mirrors it to bottom-right
+    house(cols - 6 - 7, 1, 1)      # top-right; mirrored to bottom-left
+
+    # 5. Plaza: campfires on rugs flank the central crossing.
+    for cx in (cols // 2 - 2, cols // 2 + 1):
+        put(cx, s1 - 1, floor="carpet", overlay="campfire", solid_=False)
+
+    # 6. Trees with plants along the lanes and between the houses.
+    for cx, cy in ((5, 3), (5, 16), (cols // 2 - 2, 2), (cols // 2 + 1, 2)):
+        put(cx, cy, floor="grass", overlay="tree", solid_=True)
+    for cx, cy in ((5, 4), (5, 15), (cols // 2 - 2, 3), (cols // 2 + 1, 3)):
+        put(cx, cy, floor="grass", overlay="plants", solid_=False)
+
+    # 7. Pond with a plank bridge in the top-right (mirrored bottom-left).
+    for cx, cy in ((cols - 5, 2), (cols - 4, 2), (cols - 5, 3), (cols - 4, 3)):
+        put(cx, cy, floor="water", overlay="", solid_=False)
+    for cx in (cols - 5, cols - 4):
+        put(cx, 3, overlay="bridge", solid_=False)
+    put(cols - 4, 4, floor="puddle")
+
+    # 8. Loose planks and direction arrows near the spawn wings.
+    for cx, cy in ((6, s1 - 1), (cols - 7, s1 - 1)):
+        put(cx, cy, floor="planks")
+    put(1, s1 - 2, floor="floor_arrow_head", frot_=3)   # points at the centre
+    put(1, s2 + 2, floor="floor_arrow_head", frot_=3)
+
+    # 9. Guarantee a connected map between the spawn areas (safety net).
     start = (2, rows // 2)
     goal = (cols - 3, rows // 2)
     if not _connected(solid, cols, rows, start, goal):
@@ -362,14 +413,146 @@ def generate_grid(seed: int, cols: int = WORLD_COLS,
                 i = idx(cx, cy)
                 overlays[i] = ""
                 solid[i] = False
+                floors[i] = "floor_path"
+                frot[i] = 1
+    return floors, overlays, solid, frot, orot
 
-    # 6. Floor decoration variety (a little grass / water / cracked stone).
+
+def generate_fixed_grid(seed: int, cols: int = WORLD_COLS,
+                        rows: int = WORLD_ROWS) -> tuple[list[str], list[str], list[bool], list[int], list[int]]:
+    """The hand-built village — the default map.
+
+    Every tile is placed deliberately and NO randomness is used at all: one
+    uniform stone floor, a street with two flank lanes, four identical houses
+    with doors and furniture, yard trees and two ponds.  ``seed`` is ignored;
+    the map is byte-for-byte the same in every match.  Mirrored pieces keep
+    the same art rotation (``flip=False``), so all four houses look identical;
+    only the outer frame uses the 180-degree flipped pieces to read as a
+    picture frame.  The solid grid stays 180-degree symmetric for fairness.
+    """
+    size = cols * rows
+    floors = ["tiles"] * size
+    overlays = [""] * size
+    solid = [False] * size
+    frot = [0] * size
+    orot = [0] * size
+
+    protected = _protected_cells(cols, rows)
+    s1, s2 = rows // 2 - 1, rows // 2  # the two street rows (9, 10)
+
+    def idx(cx: int, cy: int) -> int:
+        return cy * cols + cx
+
+    def put(px: int, py: int, *, floor: str | None = None, frot_: int = 0,
+            overlay: str | None = None, orot_: int = 0,
+            solid_: bool | None = None, flip: bool = False) -> None:
+        """Place art at (px, py) and its 180-degree mirror twin.
+
+        ``flip=True`` rotates the twin's art by two quarter turns (used by the
+        outer frame); otherwise the twin keeps the same orientation so all
+        four houses read identically.  Solid placements are refused in the
+        protected spawn/centre cells.
+        """
+        spots = [(px, py, 0)]
+        mx, my = cols - 1 - px, rows - 1 - py
+        if (mx, my) != (px, py):
+            spots.append((mx, my, 2 if flip else 0))
+        for qx, qy, dr in spots:
+            i = idx(qx, qy)
+            if floor is not None:
+                floors[i] = floor
+                frot[i] = (frot_ + dr) & 3
+            if overlay is not None:
+                overlays[i] = overlay
+                orot[i] = (orot_ + dr) & 3
+            if solid_ is not None and (not solid_ or (qx, qy) not in protected):
+                solid[i] = solid_
+
+    # 1. Outer frame: walls with oriented corners (flipped twins = a true
+    #    picture frame: top bar at the top edge, bottom bar at the bottom).
+    for cx in range(1, cols - 1):
+        put(cx, 0, overlay="wall", orot_=0, solid_=True, flip=True)
     for cy in range(1, rows - 1):
-        for cx in range(1, cols - 1):
-            i = idx(cx, cy)
-            if overlays[i] == "" and rng.random() < 0.22:
-                floors[i] = rng.choice(palette["accents"])
-    return floors, overlays, solid
+        put(0, cy, overlay="wall", orot_=1, solid_=True, flip=True)
+    put(0, 0, overlay="wall_corner", orot_=0, solid_=True, flip=True)
+    put(cols - 1, 0, overlay="wall_corner", orot_=3, solid_=True, flip=True)
+
+    # 2. The main street: a two-row path strip across the whole map.
+    for cx in range(1, cols - 1):
+        put(cx, s1, floor="floor_path", frot_=1)  # horizontal strip
+        put(cx, s2, floor="floor_path", frot_=1)
+
+    # 3. Two flank lanes (the side roads of the village).
+    for lx in (2, cols - 3):
+        for cy in range(1, rows - 1):
+            put(lx, cy, floor="floor_path", frot_=0)  # vertical strip
+        put(lx, s1, floor="floor_path_crossing")
+        put(lx, s2, floor="floor_path_crossing")
+
+    # 4. Four identical houses (two footprints; put() mirrors each one).
+    def house(hx: int, hy: int) -> None:
+        hw, hh = 7, 5
+        door_x = hx + 3
+        # corners: the corner art is a Γ (top + left arms) and the straight
+        # walls sit in the top/left band of their cells, so one orientation
+        # joins cleanly at every corner
+        for cx in (hx, hx + hw - 1):
+            for cy in (hy, hy + hh - 1):
+                put(cx, cy, overlay="wall_corner", orot_=0, solid_=True)
+        # straight walls, leaving the door gap on the street side
+        for cx in range(hx + 1, hx + hw - 1):
+            put(cx, hy, overlay="wall", orot_=0, solid_=True)
+            if cx != door_x:
+                put(cx, hy + hh - 1, overlay="wall", orot_=0, solid_=True)
+        for cy in range(hy + 1, hy + hh - 1):
+            put(hx, cy, overlay="wall", orot_=1, solid_=True)
+            put(hx + hw - 1, cy, overlay="wall", orot_=1, solid_=True)
+        # interior: wooden floor with a rug down the middle
+        for cy in range(hy + 1, hy + hh - 1):
+            for cx in range(hx + 1, hx + hw - 1):
+                put(cx, cy, floor="wood")
+        for cx in (door_x - 1, door_x, door_x + 1):
+            put(cx, hy + 2, floor="carpet")
+        # furniture against the walls (solid cover)
+        for art, cx, cy in (("bed", hx + 1, hy + 1), ("chest", hx + 5, hy + 1),
+                            ("barrels", hx + 1, hy + 3),
+                            ("crate_small", hx + 5, hy + 3),
+                            ("chair", door_x, hy + 2)):
+            put(cx, cy, overlay=art, orot_=0, solid_=True)
+        # open door on the street side + branch path down to the street
+        put(door_x, hy + hh - 1, floor="floor_door_open", overlay="",
+            solid_=False)
+        for cy in range(hy + hh, s1):
+            put(door_x, cy, floor="floor_path", frot_=0)
+        put(door_x, s1, floor="floor_path_crossing")  # T-junction at the street
+
+    house(6, 1)                 # top-left; put() mirrors it to bottom-right
+    house(cols - 6 - 7, 1)      # top-right; mirrored to bottom-left
+
+    # 5. Yard trees with plants beside two houses (mirrored to the others).
+    for cx, cy in ((5, 3), (5, 16)):
+        put(cx, cy, floor="grass", overlay="tree", solid_=True)
+    for cx, cy in ((5, 4), (5, 15)):
+        put(cx, cy, floor="grass", overlay="plants", solid_=False)
+
+    # 6. A pond with a plank bridge in the top-right (mirrored bottom-left).
+    for cx, cy in ((cols - 5, 2), (cols - 4, 2), (cols - 5, 3), (cols - 4, 3)):
+        put(cx, cy, floor="water", overlay="", solid_=False)
+    for cx in (cols - 5, cols - 4):
+        put(cx, 3, overlay="bridge", solid_=False)
+
+    # 7. Guarantee a connected map between the spawn areas (safety net).
+    start = (2, rows // 2)
+    goal = (cols - 3, rows // 2)
+    if not _connected(solid, cols, rows, start, goal):
+        for cy in range(rows // 2 - 2, rows // 2 + 2):
+            for cx in range(1, cols - 1):
+                i = idx(cx, cy)
+                overlays[i] = ""
+                solid[i] = False
+                floors[i] = "floor_path"
+                frot[i] = 1
+    return floors, overlays, solid, frot, orot
 
 
 def _protected_cells(cols: int, rows: int) -> set[tuple[int, int]]:

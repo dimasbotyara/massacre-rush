@@ -1,8 +1,8 @@
 # 💥 Massacre Rush
 
-> 🎮 **A round-based, networked, top-down roguelite arena shooter** — 1v1, 1v2 and 2v2, with a huge upgrade draft, an escalating ☠️ dead zone, four biomes, bot training, live spectators, a `Tab` scoreboard, an icon kill feed, LAN auto-discovery, automatic reconnects, two languages and releases for Windows / Linux / macOS.
+> 🎮 **A round-based, networked, top-down roguelite arena shooter** — 1v1, 1v2 and 2v2, with a huge upgrade draft, an escalating ☠️ dead zone, a hand-drawn scribble-dungeon arena, bot training, live spectators, a `Tab` scoreboard, an icon kill feed, LAN auto-discovery, automatic reconnects, two languages and releases for Windows / Linux / macOS.
 
-Built with **Python + pygame + Socket.IO**, using only the individual asset files that ship in this repository (no sliced previews! 🖼️).
+Built with **Python + pygame + Socket.IO**, using only the individual PNG files of Kenney's *Scribble Dungeons* (`PNG/Default (64px)`) — never tinted, never sliced from `Preview.png`! 🖼️
 
 [![CI 🧪](https://github.com/dimasbotyara/massacre-rush/actions/workflows/ci.yml/badge.svg)](https://github.com/dimasbotyara/massacre-rush/actions/workflows/ci.yml)
 [![Release 🚀](https://github.com/dimasbotyara/massacre-rush/actions/workflows/release.yml/badge.svg)](https://github.com/dimasbotyara/massacre-rush/actions/workflows/release.yml)
@@ -16,16 +16,16 @@ Built with **Python + pygame + Socket.IO**, using only the individual asset file
 | | |
 | --- | --- |
 | ⚔️ **Modes** | 1v1, 1v2, 2v2 — rotationally symmetric arenas, fair spawns |
-| 🗺️ **Four biomes** | 🏰 Dungeon, 🌿 Meadow, ❄️ Frost, 🔥 Ember — separate individual tile art, tinted cached static layers, identical fair generation |
+| 🖍️ **Scribble-dungeon look** | White-paper arena straight out of `Sample.png` — hand-drawn Kenney tiles, walls and props, the 4 coloured character tokens, no tinting or recolouring |
 | 🃏 **91 upgrades** | 6 categories, 4 rarities, stack limits, special flags (homing, chain lightning, orbital drones, explosive rounds, vampirism, second wind, …) |
 | 🎲 **Unique drafts** | Every player gets their own deterministic, non-overlapping random hand of 3 cards each round |
 | 🌟 **Solo bonus** | A team of one gets **+1 extra pick on every second round**: round 1 → 1 pick, round 2 → 2 picks, round 3 → 1, round 4 → 2 … |
 | ☠️ **Dead zone** | Appears at 1:45 at a random point and slowly drifts toward another random point; touches the walls at 2:00, floods the whole map by 3:50; damage ramps **2 → 5 → 10 → 25 HP/s** |
-| ⏱️ **5:00 decider** | The team with the higher **average health** wins (in 1v2 the duo's HP is summed and divided by 2) |
+| ⏱️ **5:00 decider** | When the **round** hits 5:00 the team with the higher **average health** wins that round (in 1v2 the duo's HP is summed and divided by 2) — health never decides the whole match |
 | 🏆 **Matches** | Best-of-N rounds, majority clinch, persistent builds between rounds, rematch |
 | 🌐 **Networking** | Authoritative 30 Hz server, compact 15 Hz snapshots, client-side interpolation, hit effects & particles |
-| 🏠 **Lobby** | 5-letter room codes, teams, ready checks, host-only settings (rounds, timer, cards, zone, biome, seed, friendly fire …), private rooms, invite links |
-| 🤖 **Training & bots** | Warm up against server-side bots in any mode / biome; `easy`, `normal`, `hard` skill presets; bots draft, move, aim and fight by the same rules |
+| 🏠 **Lobby** | 5-letter room codes, teams, ready checks, host-only settings (rounds, timer, cards, zone, seed, friendly fire …), private rooms, invite links |
+| 🤖 **Training & bots** | Warm up against server-side bots in any mode; `easy`, `normal`, `hard` skill presets; bots draft, move, aim and fight by the same rules |
 | 👁️ **Spectators** | Join a live match from the LAN browser, watch any player with `Q` / `E`, no team slot consumed (up to 8 viewers) |
 | 📊 **Tab scoreboard** | Hold `Tab` for K / D / A, damage, ping, bot tags and spectator count — match totals, grouped by team |
 | 💀 **Kill feed** | Top-right `*killer* *Lucide weapon icon* *victim*` rows, including assists and ☠️ zone eliminations |
@@ -33,7 +33,7 @@ Built with **Python + pygame + Socket.IO**, using only the individual asset file
 | 🔌 **Reconnects** | Secret resume token, 180 s reserved slot, full state restore, exponential backoff |
 | 📡 **LAN discovery** | Zero-config UDP broadcast on port 45454 (beacon + probe/response) |
 | 🌍 **Languages** | 🇬🇧 English & 🇷🇺 Russian — every UI string and every upgrade card |
-| 🔤 **Pixel fonts** | Press Start 2P, DotGothic16, Rubik Pixels, Pixelify Sans, Silkscreen — all with Cyrillic support where needed |
+| 🔤 **Pixel fonts** | Press Start 2P (all Cyrillic UI), Pixelify Sans (Latin UI), Rubik Pixels, DotGothic16, Silkscreen — routed per script so Russian stays crisp |
 | 🎨 **Icons** | Lucide SVG icons, fetched via npm and pre-rasterised to a tinted PNG cache |
 | 💾 **Config** | OS-standard user config folder, atomic JSON writes |
 | ⚡ **Performance** | Static map baked once into a single surface; dynamic entities drawn separately; LRU caches for images, icons and text |
@@ -48,12 +48,12 @@ All of these are real, deterministic headless captures of the game — regenerat
 
 | | |
 | --- | --- |
-| **🎮 Main menu & language switch**<br><img src="docs/screenshots/01-menu.png" width="100%" alt="Main menu with host, training, join and LAN buttons"> | **🤖 Training vs bots**<br><img src="docs/screenshots/02-training.png" width="100%" alt="Training setup with mode, biome, rounds, difficulty and dead zone controls"> |
-| **🏠 2v2 lobby**<br><img src="docs/screenshots/03-lobby.png" width="100%" alt="Lobby with teams, bots, spectators, biome picker and match settings"> | **📡 LAN room browser**<br><img src="docs/screenshots/04-room-browser.png" width="100%" alt="LAN room list with biome labels and watch buttons"> |
-| **🃏 Upgrade draft**<br><img src="docs/screenshots/05-draft.png" width="100%" alt="Three unique upgrade cards with rarities and solo bonus"> | **💥 Combat & kill feed**<br><img src="docs/screenshots/06-combat-killfeed.png" width="100%" alt="Ember biome combat with dead zone, team health, ping, FPS and icon kill feed"> |
+| **🎮 Main menu & language switch**<br><img src="docs/screenshots/01-menu.png" width="100%" alt="Main menu with host, training, join, LAN and credits buttons"> | **🤖 Training vs bots**<br><img src="docs/screenshots/02-training.png" width="100%" alt="Training setup with mode, rounds, difficulty and dead zone controls"> |
+| **🏠 2v2 lobby**<br><img src="docs/screenshots/03-lobby.png" width="100%" alt="Lobby with teams, bots, spectators and match settings"> | **📡 LAN room browser**<br><img src="docs/screenshots/04-room-browser.png" width="100%" alt="LAN room list with training badges and watch buttons"> |
+| **🃏 Upgrade draft**<br><img src="docs/screenshots/05-draft.png" width="100%" alt="Three unique upgrade cards with rarities and solo bonus"> | **💥 Combat & kill feed**<br><img src="docs/screenshots/06-combat-killfeed.png" width="100%" alt="Scribble dungeon combat with dead zone, team health, ping, FPS and icon kill feed"> |
 | **📊 Tab scoreboard**<br><img src="docs/screenshots/07-tab-scoreboard.png" width="100%" alt="Scoreboard with kills, deaths, assists, damage and ping"> | **👁️ Spectator camera**<br><img src="docs/screenshots/08-spectator.png" width="100%" alt="Spectator view following a bot with Q and E camera hint"> |
-| **🏆 Match results**<br><img src="docs/screenshots/09-results.png" width="100%" alt="Match winner podium with score and average team health"> | **🗺️ Four biomes**<br><img src="docs/screenshots/10-biomes.png" width="100%" alt="Dungeon, Meadow, Frost and Ember baked map layers"> |
-| **🇷🇺 Russian interface**<br><img src="docs/screenshots/11-russian-training.png" width="100%" alt="Russian training screen rendered with Cyrillic pixel fonts"> | **✨ Bonus**<br>Every new label, scoreboard column, kill-feed caption, biome and difficulty name has an 🇬🇧 EN and 🇷🇺 RU string. Screenshots live in [`docs/screenshots/`](docs/screenshots/). |
+| **🏆 Match results**<br><img src="docs/screenshots/09-results.png" width="100%" alt="Match winner podium with score and rounds played"> | **🎬 Credits**<br><img src="docs/screenshots/10-credits.png" width="100%" alt="Credits screen listing fonts, Kenney art, Lucide icons, Python, pygame and Socket.IO with links"> |
+| **🇷🇺 Russian interface**<br><img src="docs/screenshots/11-russian-training.png" width="100%" alt="Russian training screen rendered with Cyrillic pixel fonts"> | **✨ Bonus**<br>Every new label, scoreboard column, kill-feed caption and difficulty name has an 🇬🇧 EN and 🇷🇺 RU string. Screenshots live in [`docs/screenshots/`](docs/screenshots/). |
 
 ---
 
@@ -144,14 +144,16 @@ All timings scale with the configured round length and zone speed. `zone_enabled
 
 **Health tiebreak:** `team_average = Σ(player.hp) / team_size`. In 1v2 the two players' health is added and divided by 2, then compared with the solo player. Equal averages = 🤝 draw, no score.
 
+**Every round is played:** the match always runs its full number of rounds — losing 0:2 never forfeits the third round (it's a round-based shooter, like CS without the bomb). The winner is whoever takes more rounds; health and the dead zone only ever decide a single round.
+
 ---
 
 ## 🎁 Extra content
 
 Beyond the original specification, the arena now has:
 
-* 🗺️ **Four biomes** — Dungeon, Meadow, Frost and Ember use different subsets of the *same separate Kenney PNGs* plus palette tints. Map generation, collision and rotational symmetry are unchanged; the client bakes one cached static surface per `(seed, map, biome)`.
-* 🤖 **Bot training** — the main menu opens a local embedded server, fills empty slots with authoritative bots, auto-drafts their upgrades and lets you choose mode, biome, rounds, `easy / normal / hard` skill and dead zone. Bots use the same movement, shooting, damage and upgrade rules as humans.
+* 🖍️ **Scribble-dungeon arena** — the look of Kenney's `Sample.png`: white paper, hand-drawn black outlines, the four coloured character tokens (green / yellow / red / purple) with their hands and weapons, all straight from `PNG/Default (64px)` with **no tinting or recolouring**. The default map is a **hand-built village** — one uniform stone floor, a street with paths (тропинки) and flank lanes, four identical houses with doors and furniture, yard trees, ponds with bridges — laid out tile by tile with **zero randomness** and 180° symmetric spawns (fair for both sides, verified by flood fill). Hosts can optionally switch to generated maps in the lobby (`Random` — a new map every round — or `Custom seed` — any text, letters included), with a warning that they are **very** random. The client bakes one cached static surface per map.
+* 🤖 **Bot training** — the main menu opens a local embedded server, fills empty slots with authoritative bots, auto-drafts their upgrades and lets you choose mode, rounds, `easy / normal / hard` skill and dead zone. Bots use the same movement, shooting, damage and upgrade rules as humans.
 * 👁️ **Spectator mode** — the LAN browser has a **WATCH** button for live rooms. Spectators get a full state + 15 Hz snapshots, never occupy a team slot, and cycle cameras with `Q` / `E` (8 viewer cap).
 * 📊 **Tab scoreboard** — hold `Tab` in a match for per-player kills, deaths, assists, damage and local ping, grouped by team, with bot tags and a spectator count. K / D / A are match totals.
 * 💀 **Icon kill feed** — kills broadcast `*killer nick* *Lucide weapon icon* *victim nick*` in the top-right corner. Assists are credited from unique attackers in the last 6 seconds; environment kills use the ☠️ zone label.
@@ -166,8 +168,8 @@ Beyond the original specification, the arena now has:
 
 * **Host a game** → embedded aiohttp/Socket.IO server in a background thread + UDP beacon.
 * **Join by address** → `host`, `host:port`, `http://host:port/CODE` or `CODE@host:port`.
-* **LAN games** → automatically lists servers discovered on UDP `45454`; the host also broadcasts a passive beacon every 2 s. Each room shows its biome, training flag and spectator count, plus **👁️ WATCH** / **🔗 CONNECT** buttons.
-* **Settings** (host only): mode, rounds, round limit, cards per pick, biome, dead zone on/off + start + speed, friendly fire, solo bonus, draft timer, map seed, private room. Training additionally exposes bot difficulty.
+* **LAN games** → automatically lists servers discovered on UDP `45454`; the host also broadcasts a passive beacon every 2 s. Each room shows its training flag and spectator count, plus **👁️ WATCH** / **🔗 CONNECT** buttons.
+* **Settings** (host only): mode, rounds, round limit, cards per pick, dead zone on/off + start + speed, friendly fire, solo bonus, draft timer, map seed, private room. Training additionally exposes bot difficulty.
 * **Spectators** 👁️ → `room:spectate` joins even a fighting room, receives `game:full_state` + snapshots, and is excluded from team slots, drafts and input.
 * **Reconnect** 🔌: the resume token is saved in your config file. If the connection drops, the client retries with exponential backoff, re-authenticates with the token, and the server restores the same slot, team, score, K/D/A, kill feed and upgrade build via `game:full_state`. A disconnected slot is reserved for 180 seconds.
 
@@ -206,12 +208,12 @@ massacre-rush/
 │   ├── render/                # asset cache, static/dynamic renderer, HUD, theme
 │   └── ui/                    # immediate-mode widgets + all screens
 ├── assets/
-│   ├── 2d/                    # curated SEPARATE PNG files (characters/tiles/…)
+│   ├── kenney_scribble-dungeons/ # THE art source: PNG/Default (64px)
 │   ├── ui/lucide/             # Lucide SVG sources (npm)
 │   ├── ui/icons/              # pre-rasterised white PNG icon cache
 │   ├── fonts/                 # 5 pixel TTF fonts
 │   ├── licenses/              # CC0 / OFL / ISC license texts
-│   └── kenney_*/              # original asset packs, untouched
+│   └── kenney_*/              # other original packs, untouched
 ├── tools/                     # asset sync, SVG rasteriser, screenshots, PyInstaller builder
 ├── tests/                     # unit, render, brutal E2E and README checks
 ├── docs/
@@ -222,22 +224,21 @@ massacre-rush/
 
 ### ⚡ Static vs dynamic rendering
 
-`render/renderer.py` bakes floors, walls and props into **one** `pygame.Surface` when a map arrives (sent once per round). The cache key includes the biome, so switching Dungeon → Meadow → Frost → Ember rebakes exactly once per theme instead of every frame. Only players, bullets, mines, orbs, particles, names and the dead zone are redrawn each frame. `render/assets.py` adds `functools.lru_cache` for images, scaled/tinted sprites, fonts and text surfaces — especially important for Cyrillic pixel fonts. The dead-zone overlay is a cached, scaled texture instead of a per-frame full-screen alpha blit. A 100-frame benchmark with 4 players, 90 bullets and the HUD/scoreboard asserts a median frame under 16.6 ms and p95 under 33 ms. 🧠
+`render/renderer.py` bakes floors, walls and props into **one** `pygame.Surface` when a map arrives (sent once per round); identical maps reuse the baked surface. Only players, bullets, mines, orbs, particles, names and the dead zone are redrawn each frame. `render/assets.py` adds `functools.lru_cache` for images, scaled sprites, fonts and text surfaces — especially important for Cyrillic pixel fonts. The dead-zone overlay is a cached, scaled texture instead of a per-frame full-screen alpha blit. A 100-frame benchmark with 4 players, 90 bullets and the HUD/scoreboard asserts a median frame under 16.6 ms and p95 under 33 ms. 🧠
 
 ---
 
 ## 🖼️ Assets & licenses
 
-* 🧱 **Kenney packs** (`kenney_scribble-dungeons`, `kenney_crosshair-pack`, `kenney_cursor-pixel-pack`, `kenney_input-prompts-pixel`) — **CC0**. Only the *individual* PNG files are used; they are copied into `assets/2d/<category>/` by `tools/fetch_assets.py`. The `Preview.png` / tilesheet images are **never sliced** — that would look bad and miss most of the art. ✅
-* 🎨 **Lucide icons** — **ISC**, installed with `npm` (`tools/package.json`), SVG sources committed to `assets/ui/lucide/`, rasterised to white PNGs by `tools/rasterize_icons.mjs` using `@resvg/resvg-js` and tinted at runtime.
-* 🔤 **Google Fonts** — **SIL OFL 1.1**: Press Start 2P, DotGothic16, Rubik Pixels, Pixelify Sans, Silkscreen. The first three have full Cyrillic coverage. Pixelify Sans (used automatically for Latin-only text) lacks `О`/`П` upstream, and Silkscreen is Latin-only, so `AssetStore.text()` falls back to a Cyrillic-capable font for translated strings — no tofu squares. 🚫▯
+* 🧱 **Kenney — Scribble Dungeons** — **CC0**. The game loads the *individual* PNG files of `assets/kenney_scribble-dungeons/PNG/Default (64px)` (tiles, walls, props, `Characters/`, `Items/`) directly and **never tints or recolours them**. The `Preview.png` / tilesheet images are **never sliced** — that would look bad and miss most of the art. ✅
+* 🎨 **Lucide icons** — **ISC**, installed with `npm` (`tools/package.json`), SVG sources committed to `assets/ui/lucide/`, rasterised to white PNGs by `tools/rasterize_icons.mjs` using `@resvg/resvg-js` and tinted at runtime (UI icons only — never the Kenney art).
+* 🔤 **Google Fonts** — **SIL OFL 1.1**: Press Start 2P, DotGothic16, Rubik Pixels, Pixelify Sans, Silkscreen. Press Start 2P has full Cyrillic coverage and draws every Russian string; Pixelify Sans keeps Latin UI text friendly, Silkscreen handles numbers. `AssetStore.text()` routes scripts automatically — no tofu squares. 🚫▯
 * All license texts are in [`assets/licenses/`](assets/licenses/).
 
 Regenerate assets:
 
 ```bash
-python tools/fetch_assets.py            # copy individual Kenney PNGs
-python tools/fetch_assets.py --fonts    # also download missing fonts (GitHub API)
+python tools/fetch_assets.py --fonts       # download missing fonts (GitHub API)
 cd tools && npm install && npm run icons   # sync + rasterise Lucide SVGs
 ```
 

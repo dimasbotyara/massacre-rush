@@ -29,11 +29,9 @@ import pygame  # noqa: E402
 
 from massacre_rush.app import App  # noqa: E402
 from massacre_rush.constants import (  # noqa: E402
-    BIOME_ORDER,
     GameSettings,
 )
-from massacre_rush.i18n import BIOME_LABELS, localised, set_language  # noqa: E402
-from massacre_rush.render import Renderer, theme  # noqa: E402
+from massacre_rush.i18n import set_language  # noqa: E402
 from massacre_rush.simulation import Simulation  # noqa: E402
 from massacre_rush.ui import screens  # noqa: E402
 from massacre_rush.upgrades import BY_ID  # noqa: E402
@@ -52,11 +50,11 @@ def player_entry(pid: str, name: str, team: int, slot: int,
     }
 
 
-def lobby_room(biome: str = "frost", training: bool = False) -> dict[str, Any]:
+def lobby_room(training: bool = False) -> dict[str, Any]:
     return {
-        "code": "FROST",
-        "name": "Frostbite 2v2",
-        "settings": GameSettings(mode="2v2", rounds=5, biome=biome,
+        "code": "RUSH",
+        "name": "Scribble 2v2",
+        "settings": GameSettings(mode="2v2", rounds=5,
                                  training=training).to_dict(),
         "phase": "lobby",
         "host": "p0",
@@ -78,9 +76,9 @@ def lobby_room(biome: str = "frost", training: bool = False) -> dict[str, Any]:
     }
 
 
-def make_game_state(biome: str) -> tuple[dict[str, Any], dict[str, Any]]:
+def make_game_state() -> tuple[dict[str, Any], dict[str, Any]]:
     """A lively 2v2 snapshot with kills, assists, bullets and an active zone."""
-    settings = GameSettings(mode="2v2", rounds=5, biome=biome,
+    settings = GameSettings(mode="2v2", rounds=5,
                             training=False, zone_enabled=False)
     members = [
         {"id": "p0", "name": "Nova", "team": 0, "slot": 0},
@@ -139,32 +137,19 @@ def make_game_state(biome: str) -> tuple[dict[str, Any], dict[str, Any]]:
         "o": [[1, 1010, 740, 12.0], [2, 820, 610, 9.0]],
         "res": None, "mw": None,
     })
-    world = sim.world or World(seed=31415, biome=biome)
+    world = sim.world or World(seed=31415)
     return snapshot, world.to_dict()
 
 
-def capture_biome_gallery(assets: Any) -> None:
-    """Four baked map surfaces, tiled into one content screenshot."""
+def capture_credits(app: App) -> None:
+    """The credits screen lists fonts, art, icons and technologies with links."""
     set_language("en")
-    canvas = pygame.Surface(SIZE)
-    canvas.fill(theme.BG)
-    title = assets.text("FOUR BIOMES  •  ONE CACHED STATIC LAYER EACH",
-                        "title", 26, theme.ACCENT, shadow=True)
-    canvas.blit(title, (SIZE[0] // 2 - title.get_width() // 2, 20))
-    for index, biome in enumerate(BIOME_ORDER):
-        renderer = Renderer(assets)
-        renderer.set_map(World(seed=777, biome=biome).to_dict())
-        assert renderer.static is not None
-        thumb = pygame.transform.smoothscale(renderer.static, (610, 300))
-        x = 20 + (index % 2) * 630
-        y = 70 + (index // 2) * 320
-        rect = pygame.Rect(x - 5, y - 5, 620, 310)
-        theme.panel(canvas, rect, theme.PANEL, theme.BORDER, radius=10)
-        canvas.blit(thumb, (x, y))
-        label = assets.text(localised(BIOME_LABELS[biome]).upper(),
-                            "ui", 20, theme.GOLD, shadow=True)
-        canvas.blit(label, (x + 12, y + 12))
-    pygame.image.save(canvas, str(OUT / "10-biomes.png"))
+    app.config.language = "en"
+    app.screen_name = "credits"
+    app.ui.begin([], 1 / 60)
+    screens.draw_credits(app.ui, app)
+    pygame.display.flip()
+    pygame.image.save(app.screen, str(OUT / "10-credits.png"))
 
 
 def main() -> None:
@@ -209,9 +194,9 @@ def main() -> None:
             capture("01-menu.png", lambda: screens.draw_menu(app.ui, app),
                     mouse=(640, 250))
 
-            # 2. Training setup — bots, difficulty, biome, zone.
+            # 2. Training setup — bots, difficulty, zone.
             app.training_settings = {
-                "mode": "1v2", "rounds": 5, "biome": "frost",
+                "mode": "1v2", "rounds": 5,
                 "bot_difficulty": "hard", "zone_enabled": True,
                 "training": True,
             }
@@ -220,7 +205,7 @@ def main() -> None:
                     lambda: screens.draw_training(app.ui, app),
                     mouse=(640, 555))
 
-            # 3. Lobby — 2v2, bots, spectators, biome badge.
+            # 3. Lobby — 2v2, bots, spectators, match settings.
             app.room = lobby_room()
             app.local_id = "p0"
             app.pending_settings = None
@@ -228,17 +213,17 @@ def main() -> None:
             capture("03-lobby.png", lambda: screens.draw_lobby(app.ui, app),
                     mouse=(1100, 660))
 
-            # 4. LAN room browser — spectate buttons and biome labels.
+            # 4. LAN room browser — spectate buttons and training badges.
             app.room_list = [
-                {"code": "FROST", "name": "Frostbite 2v2", "mode": "2v2",
+                {"code": "RUSH", "name": "Scribble 2v2", "mode": "2v2",
                  "players": 3, "max": 4, "phase": "fighting",
-                 "biome": "frost", "training": False, "spectators": 2},
-                {"code": "MEADOW", "name": "Bots & Rounds", "mode": "1v2",
+                 "training": False, "spectators": 2},
+                {"code": "BOTS", "name": "Bots & Rounds", "mode": "1v2",
                  "players": 1, "max": 3, "phase": "lobby",
-                 "biome": "meadow", "training": True, "spectators": 0},
-                {"code": "EMBER", "name": "Ember Run", "mode": "2v2",
+                 "training": True, "spectators": 0},
+                {"code": "CLASH", "name": "Night Clash", "mode": "2v2",
                  "players": 4, "max": 4, "phase": "draft",
-                 "biome": "ember", "training": False, "spectators": 1},
+                 "training": False, "spectators": 1},
             ]
             app.screen_name = "lan"
             capture("04-room-browser.png",
@@ -261,10 +246,10 @@ def main() -> None:
                     mouse=(640, 380))
 
             # 6–9. Real baked map + HUD states.
-            snapshot, world_data = make_game_state("ember")
+            snapshot, world_data = make_game_state()
             app.world_data = world_data
             app.renderer.set_map(world_data)
-            app.room = lobby_room(biome="ember")
+            app.room = lobby_room()
             app.room["phase"] = "fighting"
             app.room["round"] = 3
             app.room["scores"] = [2, 1]
@@ -343,7 +328,7 @@ def main() -> None:
             set_language("ru")
             app.config.language = "ru"
             app.training_settings = {
-                "mode": "1v1", "rounds": 3, "biome": "meadow",
+                "mode": "1v1", "rounds": 3,
                 "bot_difficulty": "easy", "zone_enabled": True,
                 "training": True,
             }
@@ -354,7 +339,7 @@ def main() -> None:
             set_language("en")
             app.config.language = "en"
 
-            capture_biome_gallery(app.assets)
+            capture_credits(app)
             print(f"Wrote {len(list(OUT.glob('*.png')))} screenshots to {OUT}")
         finally:
             app.shutdown()

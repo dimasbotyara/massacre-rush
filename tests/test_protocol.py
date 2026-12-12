@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from massacre_rush.constants import GameSettings, InputState
+from massacre_rush.constants import GameSettings, InputState, seed_from_text
 from massacre_rush.network.protocol import (
     Ev,
     build_url,
@@ -48,15 +48,14 @@ def test_url_helpers() -> None:
 
 
 def test_extra_content_settings_and_wire_payloads() -> None:
-    settings = GameSettings(biome="ember", training=True,
-                            bot_difficulty="hard")
+    settings = GameSettings(training=True, bot_difficulty="hard")
     payload = settings.to_dict()
-    assert payload["biome"] == "ember"
+    assert "biome" not in payload, "biomes were removed from the settings"
     assert payload["training"] is True
     assert payload["bot_difficulty"] == "hard"
     restored = GameSettings.from_dict({
         **payload, "biome": "not-a-biome", "bot_difficulty": "impossible"})
-    assert restored.biome == "dungeon"
+    assert not hasattr(restored, "biome"), "legacy biome keys must be ignored"
     assert restored.bot_difficulty == "normal"
     assert Ev.ROOM_SPECTATE == "room:spectate"
     assert decode_snapshot({"kf": "junk"})["kf"] == []
@@ -68,7 +67,12 @@ def test_settings_validation_and_updates() -> None:
     assert settings.max_players == 2
     assert GameSettings(mode="1v2").team_sizes == (1, 2)
     assert GameSettings(mode="2v2").max_players == 4
-    assert GameSettings(rounds=5).win_target == 3
+    # hand-built village by default; custom seeds accept letters and stay put
+    assert GameSettings().map_mode == "fixed"
+    assert GameSettings(map_mode="fixed").resolve_match_seed() == 0
+    custom = GameSettings(map_mode="custom", map_seed="лесная тропа")
+    assert custom.resolve_match_seed() == seed_from_text("лесная тропа")
+    assert GameSettings.from_dict({"map_mode": "bogus"}).map_mode == "fixed"
 
     updated = settings.sanitized_update({
         "rounds": 999, "mode": "bogus", "upgrade_choices": 1,

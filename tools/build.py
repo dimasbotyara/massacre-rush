@@ -1,8 +1,9 @@
 """Build a standalone Massacre Rush executable + release archive.
 
-Uses PyInstaller.  Only the curated asset folders (``assets/2d``, ``assets/ui``,
-``assets/fonts``, ``assets/licenses``) are bundled — the original Kenney packs
-stay in the repository for reference and are not shipped twice.
+Uses PyInstaller.  Only the asset folders the game actually reads are bundled
+(``assets/kenney_scribble-dungeons``, ``assets/ui``, ``assets/fonts``,
+``assets/licenses``) — the other original Kenney packs stay in the repository
+for reference and are not shipped.
 
     python tools/build.py                       # onefile for this platform
     python tools/build.py --onedir              # faster startup, folder build
@@ -26,7 +27,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ENTRY = ROOT / "run_game.py"
-BUNDLED = ("2d", "ui", "fonts", "licenses")
+BUNDLED = ("kenney_scribble-dungeons", "ui", "fonts", "licenses")
 HIDDEN_IMPORTS = (
     "aiohttp", "socketio", "engineio", "engineio.async_drivers.aiohttp",
     "engineio.async_drivers.threading", "websocket", "requests",

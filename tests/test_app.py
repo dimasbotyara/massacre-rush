@@ -7,7 +7,7 @@ import time
 import pygame
 
 from massacre_rush.app import App
-from massacre_rush.constants import BIOME_ORDER, BOT_DIFFICULTIES
+from massacre_rush.constants import BOT_DIFFICULTIES
 
 
 def test_extra_content_state_defaults(headless_display) -> None:
@@ -16,10 +16,24 @@ def test_extra_content_state_defaults(headless_display) -> None:
         assert app.scoreboard_open is False
         assert app.spectating is False
         assert app.spectate_index == 0
-        assert app.training_settings["biome"] in BIOME_ORDER
+        assert "biome" not in app.training_settings
         assert app.training_settings["bot_difficulty"] in BOT_DIFFICULTIES
         assert app.training_settings["training"] is True
         assert app.renderer.follow_id is None
+    finally:
+        app.shutdown()
+
+
+def test_language_toggle_notifies_with_the_real_language_name(headless_display) -> None:
+    app = App()
+    try:
+        app.notifications.clear()
+        app.toggle_language()
+        message = app.notifications[-1][0]
+        assert "{" not in message, f"raw placeholder leaked: {message}"
+        assert app.config.language in message or message.endswith(
+            ("English", "Русский"))
+        app.toggle_language()
     finally:
         app.shutdown()
 
@@ -91,3 +105,38 @@ def test_quick_host_creates_a_lobby(headless_display) -> None:
         assert app.lan_active is False  # beacon owns UDP 45454 while hosting
     finally:
         app.shutdown()
+
+
+def test_menu_hint_appears_as_tooltip_after_holding_still(headless_display) -> None:
+    app = App()
+    try:
+        ui, surface = app.ui, app.screen
+        rect = pygame.Rect(100, 100, 240, 48)
+        ui.begin([], 0.016)
+        ui.mouse = rect.center
+        ui.button(surface, rect, "HOST", hint="start a local server")
+        assert ui._tooltip is None, "tooltip must not appear instantly"
+        # the mouse stays still: after the delay the hint pops up
+        ui.time += 1.0
+        ui.button(surface, rect, "HOST", hint="start a local server")
+        assert ui._tooltip == "start a local server"
+        ui.tooltip(surface)
+        assert ui._tooltip is None
+        # moving the mouse resets the timer
+        ui.mouse = (600, 400)
+        ui.begin([], 0.016)
+        ui.mouse = rect.center
+        ui.button(surface, rect, "HOST", hint="start a local server")
+        assert ui._tooltip is None
+    finally:
+        app.shutdown()
+
+
+def test_credits_list_the_promised_projects_and_links(headless_display) -> None:
+    from massacre_rush.ui.screens import CREDITS_SECTIONS
+
+    urls = [url for _, _, entries in CREDITS_SECTIONS for _, url in entries]
+    for expected in ("kenney.nl", "lucide.dev", "python.org",
+                     "pygame.org", "socket.io", "fonts.google.com"):
+        assert any(expected in url for url in urls), f"credits missing {expected}"
+    assert sum(len(entries) for _, _, entries in CREDITS_SECTIONS) >= 10

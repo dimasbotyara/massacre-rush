@@ -17,7 +17,6 @@ game process with :func:`start_server_thread` ("Host a game" in the menu).
 from __future__ import annotations
 
 import asyncio
-import random
 import secrets
 import threading
 import time
@@ -227,7 +226,6 @@ class Room:
             "phase": self.phase,
             "round": self.sim.round_no if self.sim else 0,
             "rounds": self.settings.rounds,
-            "biome": self.settings.biome,
             "training": self.settings.training,
             "spectators": len(self.spectators()),
         }
@@ -687,7 +685,7 @@ class GameServer:
                 (not room.all_ready() or not room.both_teams_have_players()):
             await self._error(sid, "error.not_ready")
             return
-        seed = room.settings.map_seed or random.randrange(1, 2**31 - 1)
+        seed = room.settings.resolve_match_seed()
         with self.lock:
             room.sim = Simulation(room.settings, [
                 {"id": m.id, "name": m.name, "team": m.team, "slot": m.slot,
