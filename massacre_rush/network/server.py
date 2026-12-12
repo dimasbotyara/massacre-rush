@@ -32,6 +32,7 @@ from ..constants import (
     DEFAULT_PORT,
     MAX_NAME_LENGTH,
     MAX_ROOMS,
+    MAX_SPECTATORS,
     RECONNECT_GRACE,
     ROOM_CODE_LENGTH,
     SNAPSHOT_RATE,
@@ -65,6 +66,8 @@ class Member:
     connected: bool = True
     disconnected_at: float = 0.0
     is_host: bool = False
+    is_bot: bool = False
+    is_spectator: bool = False
     joined_at: float = field(default_factory=time.monotonic)
 
     def public(self) -> dict[str, Any]:
@@ -76,6 +79,8 @@ class Member:
             "ready": self.ready,
             "connected": self.connected,
             "host": self.is_host,
+            "bot": self.is_bot,
+            "spectator": self.is_spectator,
         }
 
 
@@ -110,8 +115,15 @@ class Room:
         sizes = self.settings.team_sizes
         return sizes[team] if team in (TEAM_A, TEAM_B) else 0
 
+    def players(self) -> list[Member]:
+        """Real participants (humans + bots); spectators never take a slot."""
+        return [m for m in self.members.values() if not m.is_spectator]
+
+    def spectators(self) -> list[Member]:
+        return [m for m in self.members.values() if m.is_spectator]
+
     def slots(self, team: int) -> list[Member | None]:
-        return [next((m for m in self.members.values()
+        return [next((m for m in self.players()
                       if m.team == team and m.slot == slot), None)
                 for slot in range(self.capacity(team))]
 
@@ -129,8 +141,8 @@ class Room:
         if free_a == 0 and free_b == 0:
             return TEAM_A, 0
         team = TEAM_A if free_a > free_b else TEAM_B if free_b > free_a else \
-            (TEAM_A if sum(1 for m in self.members.values() if m.team == TEAM_A)
-             <= sum(1 for m in self.members.values() if m.team == TEAM_B) else TEAM_B)
+            (TEAM_A if sum(1 for m in self.players() if m.team == TEAM_A)
+             <= sum(1 for m in self.players() if m.team == TEAM_B) else TEAM_B)
         for slot, member in enumerate(self.slots(team)):
             if member is None:
                 return team, slot
@@ -151,30 +163,57 @@ class Room:
         return self.free_slot() is None
 
     def all_ready(self) -> bool:
-        return self.is_full() and all(m.ready for m in self.members.values())
+        return self.is_full() and all(m.ready for m in self.players())
 
     def both_teams_have_players(self) -> bool:
-        return (any(m.team == TEAM_A for m in self.members.values())
-                and any(m.team == TEAM_B for m in self.members.values()))
+        return (any(m.team == TEAM_A for m in self.players())
+                and any(m.team == TEAM_B for m in self.players()))
 
     def rebalance(self) -> None:
         """After a mode change, place everyone into valid slots deterministically."""
-        ordered = sorted(self.members.values(), key=lambda m: m.joined_at)
+        ordered = sorted(self.players(), key=lambda m: m.joined_at)
         for member in ordered:
             member.team = TEAM_A
             member.slot = 0
         for member in ordered[1:]:
-            used = {(m.team, m.slot) for m in self.members.values() if m is not member}
+            used = {(m.team, m.slot) for m in self.players() if m is not member}
             candidates = [(t, s) for t in (TEAM_A, TEAM_B)
                           for s in range(self.capacity(t)) if (t, s) not in used]
             if candidates:
                 # keep teams balanced first
-                counts = {t: sum(1 for m in self.members.values()
+                counts = {t: sum(1 for m in self.players()
                                  if m is not member and m.team == t)
                           for t in (TEAM_A, TEAM_B)}
                 candidates.sort(key=lambda ts: (counts[ts[0]] / max(1, self.capacity(ts[0])),
                                                 ts[0], ts[1]))
                 member.team, member.slot = candidates[0]
+
+    def fill_with_bots(self) -> int:
+        """Training mode: fill every empty team slot with a server-side bot."""
+        added = 0
+        while True:
+            free = self.free_slot()
+            if free is None:
+                break
+            team, slot = free
+            number = sum(1 for m in self.players() if m.is_bot) + 1
+            member = Member(
+                id=f"bot-{self.code}-{number}", name=f"BOT {number}",
+                team=team, slot=slot, token="", sid=None,
+                ready=True, connected=True, is_bot=True,
+            )
+            self.members[member.id] = member
+            added += 1
+        return added
+
+    def add_spectator(self, sid: str, client_id: str, name: str) -> Member:
+        member = Member(
+            id=client_id, name=_clean_name(name), team=-1, slot=-1,
+            token=secrets.token_urlsafe(24), sid=sid,
+            ready=True, connected=True, is_spectator=True,
+        )
+        self.members[member.id] = member
+        return member
 
     # -- state -------------------------------------------------------------
     def summary(self) -> dict[str, Any]:
@@ -182,12 +221,15 @@ class Room:
             "code": self.code,
             "name": self.settings.room_name or f"{self.server_name}'s room",
             "mode": self.settings.mode,
-            "players": sum(1 for m in self.members.values() if m.connected),
+            "players": sum(1 for m in self.players() if m.connected),
             "max": self.settings.max_players,
             "private": self.settings.private,
             "phase": self.phase,
             "round": self.sim.round_no if self.sim else 0,
             "rounds": self.settings.rounds,
+            "biome": self.settings.biome,
+            "training": self.settings.training,
+            "spectators": len(self.spectators()),
         }
 
     def state(self, viewer: str = "") -> dict[str, Any]:
@@ -198,8 +240,11 @@ class Room:
             "settings": self.settings.to_dict(),
             "phase": self.phase,
             "host": self.host_id,
-            "players": [m.public() for m in sorted(self.members.values(),
+            "players": [m.public() for m in sorted(self.players(),
                                                    key=lambda m: (m.team, m.slot))],
+            "spectators": [m.public() for m in self.spectators()],
+            "spectating": bool(member and member.is_spectator),
+            "training": self.settings.training,
             "round": self.sim.round_no if self.sim else 0,
             "scores": list(self.sim.scores) if self.sim else [0, 0],
             "you": viewer,
@@ -277,7 +322,7 @@ class GameServer:
 
     def player_count(self) -> int:
         with self.lock:
-            return sum(len(room.members) for room in self.rooms.values())
+            return sum(len(room.players()) for room in self.rooms.values())
 
     # -- helpers -----------------------------------------------------------
     def _new_code(self) -> str:
@@ -308,7 +353,7 @@ class GameServer:
     async def _send_draft(self, room: Room) -> None:
         if not room.sim:
             return
-        for member in list(room.members.values()):
+        for member in list(room.players()):
             if member.sid:
                 await self.sio.emit(Ev.GAME_DRAFT,
                                     room.sim.draft_state(member.id), to=member.sid)
@@ -339,6 +384,7 @@ class GameServer:
         self.sio.on(Ev.ROOM_TEAM, self.on_room_team)
         self.sio.on(Ev.ROOM_READY, self.on_room_ready)
         self.sio.on(Ev.ROOM_START, self.on_room_start)
+        self.sio.on(Ev.ROOM_SPECTATE, self.on_room_spectate)
         self.sio.on(Ev.GAME_INPUT, self.on_game_input)
         self.sio.on(Ev.GAME_PICK, self.on_game_pick)
         self.sio.on(Ev.GAME_REMATCH, self.on_game_rematch)
@@ -353,6 +399,12 @@ class GameServer:
             return
         room = self.rooms.get(session.room)
         member = room.members.get(session.pid) if room else None
+        if room and member and member.is_spectator:
+            room.members.pop(member.id, None)
+            self._drop_token(member)
+            await self._broadcast_state(room)
+            self.sessions.pop(sid, None)
+            return
         if room and member and member.sid == sid:
             member.sid = None
             member.connected = False
@@ -478,7 +530,7 @@ class GameServer:
                                   else "error.game_started")
                 return
             name = _clean_name(data.get("name") or session.name)
-            if any(m.name.lower() == name.lower() for m in room.members.values()):
+            if any(m.name.lower() == name.lower() for m in room.players()):
                 await self._error(sid, "error.name_taken")
                 return
             team, slot = room.auto_assign()
@@ -500,9 +552,56 @@ class GameServer:
         await self._broadcast_state(room)
         await self._broadcast_room_list()
 
+    async def on_room_spectate(self, sid: str, data: dict[str, Any] | None = None) -> None:
+        """Join any room as a camera-only spectator, even mid-match."""
+        session = self.sessions.get(sid)
+        if not session:
+            return
+        payload = data or {}
+        code = normalize_room_code(payload.get("code") or payload.get("room"))
+        room = self.rooms.get(code)
+        if not room:
+            await self._error(sid, "error.room_not_found")
+            return
+        if session.room:
+            await self._error(sid, "error.generic", "already in a room")
+            return
+        if len(room.spectators()) >= MAX_SPECTATORS:
+            await self._error(sid, "error.spectators_full")
+            return
+        with self.lock:
+            member = room.add_spectator(
+                sid, session.client_id,
+                _clean_name(payload.get("name") or session.name))
+            self.token_index[member.token] = (code, member.id)
+            session.room, session.pid, session.token = code, member.id, member.token
+            await self.sio.enter_room(sid, code)
+        await self.sio.emit(Ev.WELCOME, {
+            "id": member.id, "token": member.token, "room": code,
+            "version": VERSION, "server": self.name, "time": time.time(),
+            "spectating": True,
+        }, to=sid)
+        await self.sio.emit(Ev.ROOM_STATE, room.state(member.id), to=sid)
+        if room.sim:
+            await self._send_full_state(sid, room, member)
+        await self.sio.emit(Ev.NOTIFY, {"key": "notify.spectating", "name": member.name},
+                            room=code)
+        await self._broadcast_state(room)
+        await self._broadcast_room_list()
+
     async def on_room_leave(self, sid: str, data: Any = None) -> None:
         room, member, session = self._room_of(sid)
         if not room or not member:
+            return
+        if member.is_spectator:
+            await self.sio.leave_room(sid, room.code)
+            with self.lock:
+                room.members.pop(member.id, None)
+                self._drop_token(member)
+                if session:
+                    session.room, session.pid, session.token = "", "", ""
+            await self._broadcast_state(room)
+            await self._broadcast_room_list()
             return
         with self.lock:
             await self.sio.leave_room(sid, room.code)
@@ -578,18 +677,22 @@ class GameServer:
         if not room or not member or not member.is_host or room.phase != "lobby":
             await self._error(sid, "error.not_host")
             return
+        if room.settings.training:
+            with self.lock:
+                room.fill_with_bots()
         if not room.is_full():
             await self._error(sid, "error.need_players")
             return
-        if not room.all_ready() or not room.both_teams_have_players():
+        if not room.settings.training and \
+                (not room.all_ready() or not room.both_teams_have_players()):
             await self._error(sid, "error.not_ready")
             return
         seed = room.settings.map_seed or random.randrange(1, 2**31 - 1)
         with self.lock:
             room.sim = Simulation(room.settings, [
                 {"id": m.id, "name": m.name, "team": m.team, "slot": m.slot,
-                 "connected": m.connected}
-                for m in room.members.values()
+                 "connected": m.connected, "is_bot": m.is_bot}
+                for m in room.players()
             ], match_seed=seed)
             room.phase = room.sim.phase
         await self.sio.emit(Ev.NOTIFY, {"key": "notify.game_starting"}, room=room.code)
@@ -598,13 +701,14 @@ class GameServer:
 
     async def on_game_input(self, sid: str, data: dict[str, Any] | None = None) -> None:
         room, member, _ = self._room_of(sid)
-        if not room or not member or not room.sim or room.sim.phase != "fighting":
+        if (not room or not member or member.is_spectator or not room.sim
+                or room.sim.phase != "fighting"):
             return
         room.sim.set_input(member.id, InputState.from_dict(data))
 
     async def on_game_pick(self, sid: str, data: dict[str, Any] | None = None) -> None:
         room, member, _ = self._room_of(sid)
-        if not room or not member or not room.sim:
+        if not room or not member or member.is_spectator or not room.sim:
             return
         card = str((data or {}).get("id") or "")
         if not room.sim.pick(member.id, card):
@@ -818,9 +922,11 @@ class ServerHandle:
 
 def start_server_thread(port: int = DEFAULT_PORT, host: str = "0.0.0.0",
                         name: str = "Massacre Rush",
-                        discovery: bool = True) -> ServerHandle:
+                        discovery: bool = True,
+                        tick_rate: int = TICK_RATE) -> ServerHandle:
     """Start an embedded server; return a handle with ``stop()``."""
-    server = GameServer(host=host, port=port, name=name, discovery=discovery)
+    server = GameServer(host=host, port=port, name=name,
+                        discovery=discovery, tick_rate=tick_rate)
     return ServerHandle(server)
 
 

@@ -19,6 +19,21 @@ def S(en: str, ru: str) -> dict[str, str]:
     return {"en": en, "ru": ru}
 
 
+# Extra content labels are kept as explicit bilingual pairs (rather than
+# dynamic t() keys) so the static localisation test can reason about them.
+BIOME_LABELS = {
+    "dungeon": S("Dungeon", "Подземелье"),
+    "meadow": S("Meadow", "Луг"),
+    "frost": S("Frost", "Мороз"),
+    "ember": S("Ember", "Жар"),
+}
+DIFFICULTY_LABELS = {
+    "easy": S("Easy", "Легко"),
+    "normal": S("Normal", "Нормально"),
+    "hard": S("Hard", "Сложно"),
+}
+
+
 STRINGS: dict[str, dict[str, str]] = {
     # -- common ------------------------------------------------------------
     "app.title": S("MASSACRE RUSH", "МАССАКР РАШ"),
@@ -82,6 +97,8 @@ STRINGS: dict[str, dict[str, str]] = {
     "menu.join_hint": S("connect to an IP / room code", "подключиться по IP / коду комнаты"),
     "menu.lan": S("LAN GAMES", "ИГРЫ В СЕТИ"),
     "menu.lan_hint": S("auto-discover servers nearby", "автопоиск серверов рядом"),
+    "menu.training": S("TRAINING", "ТРЕНИРОВКА"),
+    "menu.training_hint": S("warm up against server-side bots", "размяться против ботов"),
     "menu.settings": S("SETTINGS", "НАСТРОЙКИ"),
     "menu.howto": S("HOW TO PLAY", "КАК ИГРАТЬ"),
     "menu.quit": S("QUIT", "ВЫХОД"),
@@ -105,6 +122,7 @@ STRINGS: dict[str, dict[str, str]] = {
                    "Совет: 192.168.1.10:8765 или http://host:8765/ROOMCODE"),
     "join.room_code": S("Room code", "Код комнаты"),
     "join.searching": S("Scanning LAN...", "Сканируем сеть..."),
+    "join.spectate": S("WATCH", "СМОТРЕТЬ"),
 
     # -- lobby -------------------------------------------------------------
     "lobby.title": S("LOBBY", "ЛОББИ"),
@@ -129,6 +147,8 @@ STRINGS: dict[str, dict[str, str]] = {
     "lobby.reconnected": S("Reconnected to the room", "Переподключение к комнате"),
     "lobby.switch_team": S("switch team", "сменить команду"),
     "lobby.slot_disconnected": S("reconnecting...", "переподключается..."),
+    "lobby.bot": S("BOT", "БОТ"),
+    "lobby.spectators": S("{n} watching", "{n} смотрят"),
     "lobby.mode_desc": S("{a} vs {b}", "{a} против {b}"),
     "setting.mode": S("Mode", "Режим"),
     "setting.rounds": S("Rounds", "Раунды"),
@@ -142,7 +162,21 @@ STRINGS: dict[str, dict[str, str]] = {
     "setting.draft_time": S("Draft timer", "Таймер выбора"),
     "setting.map_seed": S("Map seed (0 = random)", "Сид карты (0 = случайный)"),
     "setting.private": S("Private room", "Приватная комната"),
+    "setting.biome": S("Arena biome", "Биом арены"),
     "setting.random": S("random", "случайно"),
+
+    # -- training / spectating ---------------------------------------------
+    "training.title": S("TRAINING", "ТРЕНИРОВКА"),
+    "training.subtitle": S("Practice against bots on any biome", "Практика против ботов на любом биоме"),
+    "training.short": S("BOTS", "БОТЫ"),
+    "training.mode": S("Mode", "Режим"),
+    "training.rounds": S("Rounds", "Раунды"),
+    "training.biome": S("Arena biome", "Биом арены"),
+    "training.difficulty": S("Bot difficulty", "Сложность ботов"),
+    "training.zone": S("Dead zone", "Мёртвая зона"),
+    "training.start": S("START TRAINING", "НАЧАТЬ ТРЕНИРОВКУ"),
+    "training.hint": S("Bots are simulated by the server and use the same rules as players.",
+                       "Боты просчитываются сервером и играют по тем же правилам, что и игроки."),
 
     # -- draft -------------------------------------------------------------
     "draft.title": S("CHOOSE AN UPGRADE", "ВЫБЕРИ УЛУЧШЕНИЕ"),
@@ -184,6 +218,19 @@ STRINGS: dict[str, dict[str, str]] = {
                             "WASD движение  •  МЫШЬ прицел  •  ЛКМ стрельба  •  ПРОБЕЛ рывок"),
     "game.health_decider": S("Time! Comparing team health...", "Время! Сравниваем здоровье команд..."),
     "game.team_health": S("avg HP", "ср. ХП"),
+    "game.scoreboard": S("SCOREBOARD", "ТАБЛИЦА"),
+    "game.player": S("PLAYER", "ИГРОК"),
+    "game.kills": S("K", "У"),
+    "game.deaths": S("D", "С"),
+    "game.assists": S("A", "П"),
+    "game.damage": S("DMG", "УРОН"),
+    "game.bot": S("BOT", "БОТ"),
+    "game.tab_hint": S("hold TAB", "удерживай TAB"),
+    "game.feed_zone": S("ZONE", "ЗОНА"),
+    "game.training": S("TRAINING", "ТРЕНИРОВКА"),
+    "game.spectators": S("{n} watching", "{n} смотрят"),
+    "game.spectating_target": S("Watching {name}", "Наблюдаем за {name}"),
+    "game.spectator_hint": S("Q / E — switch player", "Q / E — сменить игрока"),
 
     # -- results -----------------------------------------------------------
     "result.round_winner": S("{team} WINS THE ROUND", "{team} ВЫИГРЫВАЕТ РАУНД"),
@@ -240,6 +287,10 @@ STRINGS: dict[str, dict[str, str]] = {
     "howto.mouse": S("MOUSE", "МЫШЬ"),
     "howto.lmb": S("LEFT MOUSE", "ЛЕВАЯ КНОПКА"),
     "howto.space": S("SPACE", "ПРОБЕЛ"),
+    "howto.scoreboard": S("Scoreboard", "Таблица"),
+    "howto.tab": S("TAB", "TAB"),
+    "howto.spectate": S("Switch spectator camera", "Сменить камеру"),
+    "howto.qe": S("Q / E", "Q / E"),
 
     # -- errors / notifications --------------------------------------------
     "error.room_full": S("That room is full", "Комната заполнена"),
@@ -255,6 +306,7 @@ STRINGS: dict[str, dict[str, str]] = {
     "error.need_players": S("Fill both teams before starting", "Заполните обе команды"),
     "error.not_ready": S("Not everyone is ready", "Не все игроки готовы"),
     "error.invalid_pick": S("That upgrade was not offered", "Это улучшение не предлагалось"),
+    "error.spectators_full": S("Spectator seats are full", "Места зрителей заняты"),
     "notify.connected": S("Connected to server", "Подключено к серверу"),
     "notify.reconnected": S("Welcome back — slot restored", "С возвращением — слот восстановлен"),
     "notify.player_joined": S("{name} joined", "{name} присоединился"),
@@ -263,6 +315,7 @@ STRINGS: dict[str, dict[str, str]] = {
     "notify.game_starting": S("Match starting!", "Матч начинается!"),
     "notify.room_created": S("Room {code} created", "Комната {code} создана"),
     "notify.round_started": S("Round {n} — fight!", "Раунд {n} — погнали!"),
+    "notify.spectating": S("{name} is watching", "{name} наблюдает"),
     "notify.language": S("Language: {lang}", "Язык: {lang}"),
 }
 

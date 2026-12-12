@@ -7,6 +7,21 @@ import time
 import pygame
 
 from massacre_rush.app import App
+from massacre_rush.constants import BIOME_ORDER, BOT_DIFFICULTIES
+
+
+def test_extra_content_state_defaults(headless_display) -> None:
+    app = App()
+    try:
+        assert app.scoreboard_open is False
+        assert app.spectating is False
+        assert app.spectate_index == 0
+        assert app.training_settings["biome"] in BIOME_ORDER
+        assert app.training_settings["bot_difficulty"] in BOT_DIFFICULTIES
+        assert app.training_settings["training"] is True
+        assert app.renderer.follow_id is None
+    finally:
+        app.shutdown()
 
 
 def test_smoke_renders_every_screen(headless_display) -> None:

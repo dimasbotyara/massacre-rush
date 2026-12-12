@@ -1,6 +1,6 @@
 # 💥 Massacre Rush
 
-> 🎮 **A round-based, networked, top-down roguelite arena shooter** — 1v1, 1v2 and 2v2, with a huge upgrade draft, an escalating ☠️ dead zone, LAN auto-discovery, automatic reconnects, two languages and releases for Windows / Linux / macOS.
+> 🎮 **A round-based, networked, top-down roguelite arena shooter** — 1v1, 1v2 and 2v2, with a huge upgrade draft, an escalating ☠️ dead zone, four biomes, bot training, live spectators, a `Tab` scoreboard, an icon kill feed, LAN auto-discovery, automatic reconnects, two languages and releases for Windows / Linux / macOS.
 
 Built with **Python + pygame + Socket.IO**, using only the individual asset files that ship in this repository (no sliced previews! 🖼️).
 
@@ -16,6 +16,7 @@ Built with **Python + pygame + Socket.IO**, using only the individual asset file
 | | |
 | --- | --- |
 | ⚔️ **Modes** | 1v1, 1v2, 2v2 — rotationally symmetric arenas, fair spawns |
+| 🗺️ **Four biomes** | 🏰 Dungeon, 🌿 Meadow, ❄️ Frost, 🔥 Ember — separate individual tile art, tinted cached static layers, identical fair generation |
 | 🃏 **91 upgrades** | 6 categories, 4 rarities, stack limits, special flags (homing, chain lightning, orbital drones, explosive rounds, vampirism, second wind, …) |
 | 🎲 **Unique drafts** | Every player gets their own deterministic, non-overlapping random hand of 3 cards each round |
 | 🌟 **Solo bonus** | A team of one gets **+1 extra pick on every second round**: round 1 → 1 pick, round 2 → 2 picks, round 3 → 1, round 4 → 2 … |
@@ -23,7 +24,12 @@ Built with **Python + pygame + Socket.IO**, using only the individual asset file
 | ⏱️ **5:00 decider** | The team with the higher **average health** wins (in 1v2 the duo's HP is summed and divided by 2) |
 | 🏆 **Matches** | Best-of-N rounds, majority clinch, persistent builds between rounds, rematch |
 | 🌐 **Networking** | Authoritative 30 Hz server, compact 15 Hz snapshots, client-side interpolation, hit effects & particles |
-| 🏠 **Lobby** | 5-letter room codes, teams, ready checks, host-only settings (rounds, timer, cards, zone, seed, friendly fire …), private rooms, invite links |
+| 🏠 **Lobby** | 5-letter room codes, teams, ready checks, host-only settings (rounds, timer, cards, zone, biome, seed, friendly fire …), private rooms, invite links |
+| 🤖 **Training & bots** | Warm up against server-side bots in any mode / biome; `easy`, `normal`, `hard` skill presets; bots draft, move, aim and fight by the same rules |
+| 👁️ **Spectators** | Join a live match from the LAN browser, watch any player with `Q` / `E`, no team slot consumed (up to 8 viewers) |
+| 📊 **Tab scoreboard** | Hold `Tab` for K / D / A, damage, ping, bot tags and spectator count — match totals, grouped by team |
+| 💀 **Kill feed** | Top-right `*killer* *Lucide weapon icon* *victim*` rows, including assists and ☠️ zone eliminations |
+| 📶 **Ping / FPS** | Smoothed RTT from `ping` / `pong`, colour-coded latency and optional FPS counter in the HUD |
 | 🔌 **Reconnects** | Secret resume token, 180 s reserved slot, full state restore, exponential backoff |
 | 📡 **LAN discovery** | Zero-config UDP broadcast on port 45454 (beacon + probe/response) |
 | 🌍 **Languages** | 🇬🇧 English & 🇷🇺 Russian — every UI string and every upgrade card |
@@ -31,8 +37,23 @@ Built with **Python + pygame + Socket.IO**, using only the individual asset file
 | 🎨 **Icons** | Lucide SVG icons, fetched via npm and pre-rasterised to a tinted PNG cache |
 | 💾 **Config** | OS-standard user config folder, atomic JSON writes |
 | ⚡ **Performance** | Static map baked once into a single surface; dynamic entities drawn separately; LRU caches for images, icons and text |
-| 🧪 **Quality** | Comprehensive pytest suite (unit + integration + render tests), `ruff` lint, headless render smoke test, CI on 3 OS × 3 Python versions |
+| 🧪 **Quality** | Unit, render, screenshot and brutal E2E tests (4 live clients, packet loss, mid-combat reconnect, big-map FPS), `ruff` lint, headless smoke test, CI on 3 OS × 3 Python versions |
 | 📦 **Releases** | PyInstaller builds for Windows, Linux and macOS on every `v*` tag |
+
+---
+
+## 📸 Screenshots
+
+All of these are real, deterministic headless captures of the game — regenerate them with `python tools/capture_screenshots.py` 🖼️.
+
+| | |
+| --- | --- |
+| **🎮 Main menu & language switch**<br><img src="docs/screenshots/01-menu.png" width="100%" alt="Main menu with host, training, join and LAN buttons"> | **🤖 Training vs bots**<br><img src="docs/screenshots/02-training.png" width="100%" alt="Training setup with mode, biome, rounds, difficulty and dead zone controls"> |
+| **🏠 2v2 lobby**<br><img src="docs/screenshots/03-lobby.png" width="100%" alt="Lobby with teams, bots, spectators, biome picker and match settings"> | **📡 LAN room browser**<br><img src="docs/screenshots/04-room-browser.png" width="100%" alt="LAN room list with biome labels and watch buttons"> |
+| **🃏 Upgrade draft**<br><img src="docs/screenshots/05-draft.png" width="100%" alt="Three unique upgrade cards with rarities and solo bonus"> | **💥 Combat & kill feed**<br><img src="docs/screenshots/06-combat-killfeed.png" width="100%" alt="Ember biome combat with dead zone, team health, ping, FPS and icon kill feed"> |
+| **📊 Tab scoreboard**<br><img src="docs/screenshots/07-tab-scoreboard.png" width="100%" alt="Scoreboard with kills, deaths, assists, damage and ping"> | **👁️ Spectator camera**<br><img src="docs/screenshots/08-spectator.png" width="100%" alt="Spectator view following a bot with Q and E camera hint"> |
+| **🏆 Match results**<br><img src="docs/screenshots/09-results.png" width="100%" alt="Match winner podium with score and average team health"> | **🗺️ Four biomes**<br><img src="docs/screenshots/10-biomes.png" width="100%" alt="Dungeon, Meadow, Frost and Ember baked map layers"> |
+| **🇷🇺 Russian interface**<br><img src="docs/screenshots/11-russian-training.png" width="100%" alt="Russian training screen rendered with Cyrillic pixel fonts"> | **✨ Bonus**<br>Every new label, scoreboard column, kill-feed caption, biome and difficulty name has an 🇬🇧 EN and 🇷🇺 RU string. Screenshots live in [`docs/screenshots/`](docs/screenshots/). |
 
 ---
 
@@ -46,7 +67,7 @@ pip install -r requirements.txt
 python -m massacre_rush
 ```
 
-Then click **🎮 HOST A GAME** — an embedded server starts, a lobby opens, and friends can join from the same LAN. Share the room code or click **🔗 COPY INVITE**.
+Then click **🎮 HOST A GAME** — an embedded server starts, a lobby opens, and friends can join from the same LAN. Share the room code or click **🔗 COPY INVITE**. Pick **🤖 TRAINING** instead for a solo warm-up against server-side bots, or use **👁️ WATCH** in the LAN browser to observe a live match.
 
 **Other ways to run:**
 
@@ -78,6 +99,8 @@ Prebuilt binaries from the [Releases](https://github.com/dimasbotyara/massacre-r
 | Shoot (hold) | Left mouse button |
 | Dash | `Space` |
 | Pick an upgrade | Click a card or press `1` / `2` / `3` |
+| Scoreboard (hold) | `Tab` — K / D / A, damage, ping |
+| Switch spectator camera | `Q` / `E` |
 | Pause / back | `Esc` |
 
 ---
@@ -123,13 +146,30 @@ All timings scale with the configured round length and zone speed. `zone_enabled
 
 ---
 
+## 🎁 Extra content
+
+Beyond the original specification, the arena now has:
+
+* 🗺️ **Four biomes** — Dungeon, Meadow, Frost and Ember use different subsets of the *same separate Kenney PNGs* plus palette tints. Map generation, collision and rotational symmetry are unchanged; the client bakes one cached static surface per `(seed, map, biome)`.
+* 🤖 **Bot training** — the main menu opens a local embedded server, fills empty slots with authoritative bots, auto-drafts their upgrades and lets you choose mode, biome, rounds, `easy / normal / hard` skill and dead zone. Bots use the same movement, shooting, damage and upgrade rules as humans.
+* 👁️ **Spectator mode** — the LAN browser has a **WATCH** button for live rooms. Spectators get a full state + 15 Hz snapshots, never occupy a team slot, and cycle cameras with `Q` / `E` (8 viewer cap).
+* 📊 **Tab scoreboard** — hold `Tab` in a match for per-player kills, deaths, assists, damage and local ping, grouped by team, with bot tags and a spectator count. K / D / A are match totals.
+* 💀 **Icon kill feed** — kills broadcast `*killer nick* *Lucide weapon icon* *victim nick*` in the top-right corner. Assists are credited from unique attackers in the last 6 seconds; environment kills use the ☠️ zone label.
+* 📶 **Ping indicator** — smoothed 5-sample RTT from `ping` / `pong`, colour-coded in the HUD alongside an optional FPS counter.
+* 🧪 **Brutal E2E** — four simultaneous live clients, 33% snapshot loss, reconnect during active combat, a mid-match spectator join, training bot creation, kill-feed restore and a 100-frame big-map FPS benchmark are all covered by `tests/test_brutal_e2e.py` and `tests/test_extras.py`.
+
+> 🔇 Sound assets are intentionally not bundled yet. The existing volume sliders are silent placeholders for a future audio drop.
+
+---
+
 ## 🏠 Lobby, networking & reconnects
 
 * **Host a game** → embedded aiohttp/Socket.IO server in a background thread + UDP beacon.
 * **Join by address** → `host`, `host:port`, `http://host:port/CODE` or `CODE@host:port`.
-* **LAN games** → automatically lists servers discovered on UDP `45454`; the host also broadcasts a passive beacon every 2 s.
-* **Settings** (host only): mode, rounds, round limit, cards per pick, dead zone on/off + start + speed, friendly fire, solo bonus, draft timer, map seed, private room.
-* **Reconnect** 🔌: the resume token is saved in your config file. If the connection drops, the client retries with exponential backoff, re-authenticates with the token, and the server restores the same slot, team, score and upgrade build via `game:full_state`. A disconnected slot is reserved for 180 seconds.
+* **LAN games** → automatically lists servers discovered on UDP `45454`; the host also broadcasts a passive beacon every 2 s. Each room shows its biome, training flag and spectator count, plus **👁️ WATCH** / **🔗 CONNECT** buttons.
+* **Settings** (host only): mode, rounds, round limit, cards per pick, biome, dead zone on/off + start + speed, friendly fire, solo bonus, draft timer, map seed, private room. Training additionally exposes bot difficulty.
+* **Spectators** 👁️ → `room:spectate` joins even a fighting room, receives `game:full_state` + snapshots, and is excluded from team slots, drafts and input.
+* **Reconnect** 🔌: the resume token is saved in your config file. If the connection drops, the client retries with exponential backoff, re-authenticates with the token, and the server restores the same slot, team, score, K/D/A, kill feed and upgrade build via `game:full_state`. A disconnected slot is reserved for 180 seconds.
 
 See [`docs/PROTOCOL.md`](docs/PROTOCOL.md) for the complete event table.
 
@@ -172,15 +212,17 @@ massacre-rush/
 │   ├── fonts/                 # 5 pixel TTF fonts
 │   ├── licenses/              # CC0 / OFL / ISC license texts
 │   └── kenney_*/              # original asset packs, untouched
-├── tools/                     # asset sync, SVG rasteriser, PyInstaller builder
-├── tests/                     # pytest suite
-├── docs/PROTOCOL.md
+├── tools/                     # asset sync, SVG rasteriser, screenshots, PyInstaller builder
+├── tests/                     # unit, render, brutal E2E and README checks
+├── docs/
+│   ├── PROTOCOL.md            # Socket.IO event / snapshot reference
+│   └── screenshots/           # the README gallery (11 PNGs)
 └── .github/workflows/         # ci.yml + release.yml
 ```
 
 ### ⚡ Static vs dynamic rendering
 
-`render/renderer.py` bakes floors, walls and props into **one** `pygame.Surface` when a map arrives (sent once per round). Only players, bullets, mines, orbs, particles, names and the dead zone are redrawn each frame. `render/assets.py` adds `functools.lru_cache` for images, scaled/tinted sprites, fonts and text surfaces — especially important for Cyrillic pixel fonts. The dead-zone overlay is a cached, scaled texture instead of a per-frame full-screen alpha blit. 🧠
+`render/renderer.py` bakes floors, walls and props into **one** `pygame.Surface` when a map arrives (sent once per round). The cache key includes the biome, so switching Dungeon → Meadow → Frost → Ember rebakes exactly once per theme instead of every frame. Only players, bullets, mines, orbs, particles, names and the dead zone are redrawn each frame. `render/assets.py` adds `functools.lru_cache` for images, scaled/tinted sprites, fonts and text surfaces — especially important for Cyrillic pixel fonts. The dead-zone overlay is a cached, scaled texture instead of a per-frame full-screen alpha blit. A 100-frame benchmark with 4 players, 90 bullets and the HUD/scoreboard asserts a median frame under 16.6 ms and p95 under 33 ms. 🧠
 
 ---
 
@@ -205,9 +247,10 @@ cd tools && npm install && npm run icons   # sync + rasterise Lucide SVGs
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest -q                   # full unit + integration + render suite
+python -m pytest -q                   # unit + render + brutal E2E + README checks
 ruff check massacre_rush tests tools
 python -m massacre_rush --smoke       # renders every screen headlessly
+python tools/capture_screenshots.py   # regenerate docs/screenshots/*.png
 python -m massacre_rush server --port 8765
 ```
 
@@ -230,7 +273,7 @@ python tools/build.py --onedir        # folder build, faster startup
 | 🖥️ Black window / no display | CI and servers use `SDL_VIDEODRIVER=dummy`; on a desktop make sure SDL2 video drivers are installed |
 | 📡 LAN games not found | Allow UDP **45454** and TCP **8765** in the firewall; routers often block broadcast between Wi-Fi and Ethernet — use **JOIN BY ADDRESS** with the host IP |
 | 🔌 Can't reconnect | The room slot expires after 180 s; tokens are stored per room code in `config.json` |
-| 🔇 No sound / scrap error | The game is fully playable without audio; clipboard support is best-effort (`pygame.scrap`) |
+| 🔇 No sound / scrap error | Sound assets are intentionally deferred — the volume sliders are silent placeholders until an audio pack is added. Clipboard support is best-effort (`pygame.scrap`) |
 | 🍎 macOS "unidentified developer" | `xattr -d com.apple.quarantine MassacreRush` after extracting |
 | 🐢 Low FPS | Lower resolution / UI scale in ⚙️ Settings; the static layer is already cached |
 
@@ -240,4 +283,4 @@ python tools/build.py --onedir        # folder build, faster startup
 
 Code: **Apache-2.0** (see [`LICENSE`](LICENSE)). Third-party art, icons and fonts keep their own licenses in `assets/licenses/` (CC0 / ISC / OFL).
 
-**Удачи, бро! 🤗** Have fun and may your builds be legendary. 🟡✨
+Have fun and may your builds be legendary. 🟡✨

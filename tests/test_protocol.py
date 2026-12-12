@@ -47,6 +47,21 @@ def test_url_helpers() -> None:
     assert Ev.GAME_SNAPSHOT == "game:snapshot"
 
 
+def test_extra_content_settings_and_wire_payloads() -> None:
+    settings = GameSettings(biome="ember", training=True,
+                            bot_difficulty="hard")
+    payload = settings.to_dict()
+    assert payload["biome"] == "ember"
+    assert payload["training"] is True
+    assert payload["bot_difficulty"] == "hard"
+    restored = GameSettings.from_dict({
+        **payload, "biome": "not-a-biome", "bot_difficulty": "impossible"})
+    assert restored.biome == "dungeon"
+    assert restored.bot_difficulty == "normal"
+    assert Ev.ROOM_SPECTATE == "room:spectate"
+    assert decode_snapshot({"kf": "junk"})["kf"] == []
+
+
 def test_settings_validation_and_updates() -> None:
     settings = GameSettings()
     assert settings.team_sizes == (1, 1)
@@ -84,10 +99,12 @@ def test_decode_snapshot_is_defensive() -> None:
     snapshot = decode_snapshot({
         "p": "fighting", "pl": [{"i": "a"}, 123],
         "b": [[1, 2, 3], "junk"], "z": [], "res": "junk", "sc": [2, 1],
+        "kf": [{"id": 1, "k": "A", "v": "B"}, "junk"],
     })
     assert snapshot["p"] == "fighting"
     assert len(snapshot["pl"]) == 1
     assert len(snapshot["b"]) == 1
+    assert len(snapshot["kf"]) == 1
     assert snapshot["z"] == {}
     assert snapshot["res"] is None
     assert snapshot["sc"] == [2, 1]

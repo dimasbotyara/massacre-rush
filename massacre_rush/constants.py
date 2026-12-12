@@ -49,6 +49,42 @@ MODES: dict[str, tuple[int, int]] = {
 }
 MODE_ORDER = ("1v1", "1v2", "2v2")
 
+# Extra content beyond the original brief ---------------------------------
+BIOMES = ("dungeon", "meadow", "frost", "ember")
+BIOME_ORDER = BIOMES
+BOT_DIFFICULTIES = ("easy", "normal", "hard")
+BOT_SKILL = {"easy": 0.62, "normal": 0.84, "hard": 1.05}
+MAX_SPECTATORS = 8
+
+
+def normalize_biome(raw: Any) -> str:
+    value = str(raw or "dungeon").lower()
+    return value if value in BIOMES else "dungeon"
+
+# Kill-feed icon for every damage source.  All names exist in the vendored
+# Lucide SVG/PNG icon cache.
+KILL_ICONS = {
+    "bullet": "crosshair",
+    "drone": "orbit",
+    "echo": "sparkles",
+    "split": "swords",
+    "explosion": "bomb",
+    "mine": "bomb",
+    "blast": "wind",
+    "chain": "zap",
+    "burn": "flame",
+    "poison": "bug",
+    "aura": "sparkles",
+    "zone": "skull",
+    "thorns": "shield",
+    "static": "zap",
+    "revenge": "skull",
+    "orb": "heart",
+    "dash": "footprints",
+    "melee": "hammer",
+    "default": "swords",
+}
+
 # ---------------------------------------------------------------------------
 # Round / draft timing
 # ---------------------------------------------------------------------------
@@ -96,8 +132,9 @@ MAX_NAME_LENGTH = 18
 EVENTS = (
     "auth", "welcome", "room:list", "room:create", "room:join", "room:leave",
     "room:state", "room:settings", "room:team", "room:ready", "room:start",
-    "room:error", "game:input", "game:snapshot", "game:event", "game:pick",
-    "game:draft", "game:phase", "game:rematch", "ping", "pong",
+    "room:spectate", "room:error", "game:input", "game:snapshot",
+    "game:event", "game:pick", "game:draft", "game:phase", "game:rematch",
+    "ping", "pong",
 )
 
 PHASES = ("lobby", "draft", "fighting", "round_end", "game_over")
@@ -127,6 +164,9 @@ class GameSettings:
     map_seed: int = 0                  # 0 -> random seed chosen by the server
     private: bool = False
     room_name: str = ""
+    biome: str = "dungeon"             # visual arena theme
+    training: bool = False             # fill empty slots with server-side bots
+    bot_difficulty: str = "normal"
 
     @property
     def team_sizes(self) -> tuple[int, int]:
@@ -167,6 +207,12 @@ class GameSettings:
             map_seed=int(_clamp(raw.get("map_seed", 0), 0, 2**31 - 1, 0)),
             private=bool(raw.get("private", False)),
             room_name=str(raw.get("room_name", ""))[:40],
+            biome=(str(raw.get("biome", "dungeon")).lower()
+                   if str(raw.get("biome", "dungeon")).lower() in BIOMES else "dungeon"),
+            training=bool(raw.get("training", False)),
+            bot_difficulty=(str(raw.get("bot_difficulty", "normal")).lower()
+                            if str(raw.get("bot_difficulty", "normal")).lower()
+                            in BOT_DIFFICULTIES else "normal"),
         )
 
     def sanitized_update(self, changes: dict[str, Any]) -> "GameSettings":

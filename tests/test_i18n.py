@@ -8,7 +8,17 @@ from pathlib import Path
 import pytest
 
 from massacre_rush import i18n
-from massacre_rush.i18n import LANGS, STRINGS, format_time, localised, placeholders, set_language, t
+from massacre_rush.i18n import (
+    BIOME_LABELS,
+    DIFFICULTY_LABELS,
+    LANGS,
+    STRINGS,
+    format_time,
+    localised,
+    placeholders,
+    set_language,
+    t,
+)
 from massacre_rush.upgrades import CATEGORIES, RARITIES, UPGRADES
 
 
@@ -56,14 +66,24 @@ def test_every_referenced_key_exists() -> None:
     for path in root.rglob("*.py"):
         source = path.read_text(encoding="utf-8")
         referenced |= set(re.findall(r'(?<![\w.])t\(\s*["\']([a-zA-Z0-9_.]+)["\']', source))
+        referenced |= set(re.findall(r'_label\(\s*["\']([a-zA-Z0-9_.]+)["\']', source))
         referenced |= set(re.findall(r'["\']((?:notify|error)\.[a-z_]+)["\']', source))
     referenced |= {f"category.{name}" for name in CATEGORIES}
     referenced |= {f"rarity.{name}" for name in RARITIES}
     referenced |= {"menu.quick_hint", "menu.join_hint", "menu.lan_hint",
-                   "game.score_a", "game.score_b", "result.reason_elimination",
-                   "result.reason_timeout", "result.reason_health"}
+                   "menu.training_hint", "game.score_a", "game.score_b",
+                   "result.reason_elimination", "result.reason_timeout",
+                   "result.reason_health"}
     missing = sorted(key for key in referenced if key not in STRINGS)
     assert not missing, f"missing localisation keys: {missing}"
+
+
+def test_extra_content_labels_are_bilingual() -> None:
+    for table in (BIOME_LABELS, DIFFICULTY_LABELS):
+        for name, entry in table.items():
+            assert name
+            assert set(entry) == set(LANGS)
+            assert all(entry[lang].strip() for lang in LANGS)
 
 
 def test_localised_and_time() -> None:

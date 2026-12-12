@@ -21,6 +21,7 @@ from .constants import (
     INPUT_SEND_RATE,
     SNAPSHOT_RATE,
     VERSION,
+    GameSettings,
     InputState,
 )
 from .i18n import LANGS, set_language, t
@@ -56,6 +57,14 @@ class App:
 
         self.running = True
         self.paused = False
+        self.scoreboard_open = False
+        self.spectating = False
+        self.spectate_index = 0
+        self.training_settings: dict[str, Any] = {
+            "mode": "1v1", "rounds": 3, "biome": "dungeon",
+            "bot_difficulty": "normal", "zone_enabled": True,
+            "training": True,
+        }
         self.clock = pygame.time.Clock()
         self.fps = 0
         self.screen_name = "menu"
@@ -144,7 +153,8 @@ class App:
         self.copy_to_clipboard(invite_url(host, port, code))
 
     # -- connections -------------------------------------------------------
-    def quick_host(self) -> None:
+    def _start_embedded_server(self, name: str) -> bool:
+        """Start a local server; returns False if the port could not be bound."""
         port = self._free_port()
         # Both the LAN listener and the server beacon want UDP 45454.  While
         # hosting, the beacon owns the port; the listener is restarted when
@@ -156,14 +166,38 @@ class App:
         try:
             if self.host_handle:
                 self.host_handle.stop()
-            self.host_handle = start_server_thread(
-                port=port, name=f"{self.config.player_name}'s arena")
+            self.host_handle = start_server_thread(port=port, name=name)
         except Exception as exc:
             self.lan_active = self.lan.start()
             self.notification(f"{t('error.generic')}: {exc}")
+            return False
+        return True
+
+    def quick_host(self) -> None:
+        if not self._start_embedded_server(f"{self.config.player_name}'s arena"):
             return
         self.pending_action = ("create", None)
-        self.connect_to(f"http://127.0.0.1:{port}", keep_action=True)
+        self.connect_to(f"http://127.0.0.1:{self.host_handle.port}",
+                        keep_action=True)
+
+    def start_training(self, settings: dict[str, Any] | None = None) -> None:
+        """One-click offline-ish match: local server + server-side bots."""
+        payload = GameSettings.from_dict(settings or self.training_settings).to_dict()
+        payload["training"] = True
+        self.training_settings = dict(payload)
+        if not self._start_embedded_server("Training arena"):
+            return
+        self.pending_action = ("training", payload)
+        self.connect_to(f"http://127.0.0.1:{self.host_handle.port}",
+                        keep_action=True)
+
+    def spectate_room(self, code: str) -> None:
+        code = str(code or "").strip().upper()
+        if not code:
+            return
+        self.pending_action = ("spectate", code)
+        self.message = t("common.connecting")
+        self.net.spectate_room(code, self.config.player_name)
 
     @staticmethod
     def _free_port(start: int = DEFAULT_PORT) -> int:
@@ -217,6 +251,10 @@ class App:
         self.world_data = None
         self.renderer.static = None
         self.renderer.static_key = None
+        self.renderer.follow_id = None
+        self.spectating = False
+        self.spectate_index = 0
+        self.scoreboard_open = False
         self.pending_settings = None
         if self.host_handle:
             # Disconnect *before* stopping the embedded server: aiohttp's
@@ -259,6 +297,10 @@ class App:
                 elif action and action[0] == "list":
                     self.net.list_rooms()
                     self.set_screen("rooms")
+                elif action and action[0] == "training":
+                    self.net.create_room(action[1], "Training")
+                elif action and action[0] == "spectate":
+                    self.net.spectate_room(str(action[1]), self.config.player_name)
                 elif self.net.room_code:
                     self.net.list_rooms()
             elif event == "connect_error":
@@ -321,6 +363,15 @@ class App:
         self.draft_time = float(settings.get("draft_time", 30.0))
         phase = str(data.get("phase", "lobby"))
         self.message = ""
+        spectator_ids = {str(s.get("id")) for s in data.get("spectators", [])}
+        self.spectating = bool(data.get("spectating")) or self.local_id in spectator_ids
+        action = self.pending_action
+        if action and action[0] == "training" and phase == "lobby" \
+                and data.get("host") == self.local_id:
+            self.pending_action = None
+            self.net.start_match()
+        elif action and action[0] == "spectate" and self.spectating:
+            self.pending_action = None
         if phase == "lobby":
             self.set_screen("lobby")
         elif phase in ("draft", "fighting", "round_end", "game_over"):
@@ -329,6 +380,8 @@ class App:
                     "draft": "draft", "fighting": "game",
                     "round_end": "results", "game_over": "results",
                 }[phase])
+        if self.spectating and phase in ("fighting", "round_end", "game_over"):
+            self.set_screen("game" if phase == "fighting" else "results")
 
     def _on_full_state(self, data: dict[str, Any]) -> None:
         if not isinstance(data, dict):
@@ -344,6 +397,7 @@ class App:
         if isinstance(draft, dict):
             self.draft = draft
             self.build = dict(draft.get("build") or {})
+        self.spectating = bool(data.get("spectating", self.spectating))
         self.message = ""
         self.notification(t("notify.reconnected"))
 
@@ -456,7 +510,8 @@ class App:
 
     # -- input -------------------------------------------------------------
     def _send_player_input(self, now: float) -> None:
-        if self.screen_name != "game" or self.paused or not self.net.connected:
+        if (self.screen_name != "game" or self.paused or self.spectating
+                or not self.net.connected):
             return
         if self.snapshot.get("p") != "fighting":
             return
@@ -500,8 +555,17 @@ class App:
                         if self.screen_name == "game":
                             self.paused = not self.paused
                         elif self.screen_name in ("settings", "howto", "join", "lan",
-                                                  "rooms", "connecting"):
+                                                  "rooms", "connecting", "training"):
                             self.set_screen("menu")
+                    elif (event.type == pygame.KEYDOWN and self.spectating
+                          and self.screen_name == "game"
+                          and event.key in (pygame.K_q, pygame.K_e)):
+                        self.spectate_index += 1 if event.key == pygame.K_e else -1
+                # Hold TAB for the scoreboard; get_pressed() is more reliable
+                # than KEYUP when the window loses focus mid-hold.
+                self.scoreboard_open = bool(
+                    pygame.key.get_pressed()[pygame.K_TAB]
+                    and self.screen_name in ("game", "results"))
                 self.ui.begin(events, dt)
                 now = time.monotonic()
                 self._poll_network()
@@ -528,6 +592,16 @@ class App:
         ui, app = self.ui, self
         name = self.screen_name
         self.render_snapshot = self._interpolated_snapshot(time.monotonic())
+        if self.spectating:
+            alive = [p for p in self.render_snapshot.get("pl", [])
+                     if isinstance(p, dict) and p.get("al", 1)]
+            if alive:
+                self.spectate_index %= len(alive)
+                self.renderer.follow_id = str(alive[self.spectate_index].get("i", ""))
+            else:
+                self.renderer.follow_id = None
+        else:
+            self.renderer.follow_id = None
         if name == "menu":
             screens.draw_menu(ui, app)
         elif name == "join":
@@ -538,6 +612,8 @@ class App:
             screens.draw_room_browser(ui, app)
         elif name == "settings":
             screens.draw_settings(ui, app)
+        elif name == "training":
+            screens.draw_training(ui, app)
         elif name == "howto":
             screens.draw_howto(ui, app)
         elif name == "lobby":
@@ -562,10 +638,18 @@ class App:
             "p": "fighting", "r": 1, "t": 110.0, "rt": 300.0, "sc": [1, 0],
             "pl": [{"i": "local", "n": "Test", "tm": 0, "x": 400, "y": 400,
                     "a": 0.0, "h": 80, "mh": 100, "s": 0, "al": 1, "k": 2,
+                    "d": 1, "as": 3, "dd": 245.5, "bt": 0,
                     "dc": 0, "dm": 0, "f": [], "cn": 1}],
             "b": [[1, 420, 400, 300, 0, 0, 6, "normal", 0]],
-            "m": [], "o": [], "z": {"x": 960, "y": 640, "r": 300, "a": 1,
-                                    "s": 0, "d": 2, "t0": 105, "next": 150},
+            "m": [], "o": [],
+            "kf": [
+                {"id": 1, "k": "Test", "v": "BOT 1", "i": "crosshair", "w": "bullet",
+                 "kt": 0, "vt": 1, "t": 108.4, "r": 1},
+                {"id": 2, "k": "", "v": "BOT 2", "i": "skull", "w": "zone",
+                 "kt": -1, "vt": 1, "t": 109.1, "r": 1},
+            ],
+            "z": {"x": 960, "y": 640, "r": 300, "a": 1,
+                  "s": 0, "d": 2, "t0": 105, "next": 150},
         })
         self.local_id = "local"
         self.render_snapshot = self.snapshot
@@ -574,7 +658,9 @@ class App:
         self.renderer.draw(self.screen, self.snapshot, self.local_id, (640, 360))
         self.hud.draw(self.screen, self.snapshot, self.local_id,
                       {"ping": 12, "fps": 60, "show_fps": True,
-                       "rounds": 5, "build": {"sharp_rounds": 1}}, 0.016)
+                       "rounds": 5, "build": {"sharp_rounds": 1},
+                       "scoreboard": True, "spectating": False,
+                       "spectators": 2, "training": True}, 0.016)
         from .constants import GameSettings
         from .upgrades import BY_ID
 
@@ -587,16 +673,21 @@ class App:
                 {"id": "local", "name": "Test", "team": 0, "slot": 0,
                  "ready": True, "connected": True, "host": True},
                 {"id": "p2", "name": "Bot", "team": 1, "slot": 0,
-                 "ready": False, "connected": True, "host": False},
+                 "ready": False, "connected": True, "host": False, "bot": True},
             ],
+            "spectators": [{"id": "s1", "name": "Viewer"}],
         }
         self.draft = {"round": 2, "total": 2, "done": 0, "remaining": 24.0,
                       "cards": [u.card() for u in list(BY_ID.values())[:3]],
                       "build": {"sharp_rounds": 1}, "solo": True}
         self.room_list = [{"code": "SMOKE", "name": "Smoke room", "mode": "2v2",
-                           "players": 1, "max": 4, "phase": "lobby"}]
+                           "players": 1, "max": 4, "phase": "lobby",
+                           "biome": "frost", "training": True, "spectators": 1}]
+        self.scoreboard_open = True
+        self.spectating = False
         for draw in (lambda: screens.draw_menu(self.ui, self),
                      lambda: screens.draw_settings(self.ui, self),
+                     lambda: screens.draw_training(self.ui, self),
                      lambda: screens.draw_howto(self.ui, self),
                      lambda: screens.draw_join(self.ui, self),
                      lambda: screens.draw_join(self.ui, self, lan_mode=True),

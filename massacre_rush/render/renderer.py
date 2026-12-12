@@ -18,7 +18,7 @@ from typing import Any, Iterable
 import pygame
 
 from ..constants import PLAYER_RADIUS, TILE_SIZE, WORLD_H, WORLD_W
-from ..world import PROP_ART, World
+from ..world import BIOME_PALETTES, PROP_ART, World
 from . import theme
 from .assets import AssetStore
 from .theme import CATEGORY_COLORS, TEAM_COLORS
@@ -57,9 +57,11 @@ class Renderer:
     def __init__(self, assets: AssetStore) -> None:
         self.assets = assets
         self.static: pygame.Surface | None = None
-        self.static_key: tuple[int, int, int, int] | None = None
+        self.static_key: tuple[int, int, int, int, int] | None = None
         self.world: World | None = None
         self.camera: tuple[float, float] = (0.0, 0.0)
+        # Spectators follow an arbitrary alive player instead of local_id.
+        self.follow_id: str | None = None
         self.particles: list[Particle] = []
         self.texts: list[FloatingText] = []
         self.rings: list[dict[str, Any]] = []
@@ -75,7 +77,8 @@ class Renderer:
             return
         world = World.from_dict(data)
         key = (int(data.get("seed", 0)), world.cols, world.rows,
-               hash(tuple(data.get("o", []))) & 0xFFFF)
+               hash(tuple(data.get("o", []))) & 0xFFFF,
+               hash(world.biome) & 0xFFFF)
         if self.static_key == key and self.static is not None:
             return
         self.world = world
@@ -84,18 +87,20 @@ class Renderer:
 
     def _bake_static(self, world: World) -> pygame.Surface:
         width, height = world.cols * TILE_SIZE, world.rows * TILE_SIZE
+        palette = BIOME_PALETTES[world.biome]
         surface = pygame.Surface((width, height))
-        surface.fill((22, 26, 40))
+        surface.fill(palette["bg"])
         cached: dict[tuple[str, tuple[int, int, int]], pygame.Surface] = {}
+        floor_tint = palette["floor_tint"]
         for cx, cy, floor, overlay, solid in world.cells():
             pos = (cx * TILE_SIZE, cy * TILE_SIZE)
-            key = (floor, FLOOR_TINT)
+            key = (floor, floor_tint)
             if key not in cached:
-                cached[key] = self.assets.tint(self.assets.tile(floor, TILE_SIZE), FLOOR_TINT)
+                cached[key] = self.assets.tint(self.assets.tile(floor, TILE_SIZE), floor_tint)
             surface.blit(cached[key], pos)
             if overlay:
-                tint = WALL_TINT if overlay.startswith("wall") or overlay.startswith("inner") \
-                    else PROP_TINT if overlay in PROP_NAMES else DECOR_TINT
+                tint = palette["wall_tint"] if overlay.startswith("wall") or overlay.startswith("inner") \
+                    else palette["prop_tint"] if overlay in PROP_NAMES else palette["decor_tint"]
                 key = (overlay, tint)
                 if key not in cached:
                     cached[key] = self.assets.tint(self.assets.image("tiles", overlay, TILE_SIZE), tint)
@@ -112,8 +117,9 @@ class Renderer:
     def compute_camera(self, snapshot: dict[str, Any], local_id: str,
                        view: tuple[int, int]) -> tuple[float, float]:
         target_x, target_y = WORLD_W / 2, WORLD_H / 2
+        follow = self.follow_id or local_id
         for player in snapshot.get("pl", []):
-            if player.get("i") == local_id:
+            if player.get("i") == follow:
                 target_x, target_y = float(player.get("x", 0)), float(player.get("y", 0))
                 break
         vw, vh = view
@@ -330,6 +336,9 @@ class Renderer:
                 if pid == local_id:
                     pygame.draw.circle(surface, (255, 255, 255),
                                        (int(x), int(y)), PLAYER_RADIUS + 10, 2)
+                if pid == self.follow_id:
+                    pygame.draw.circle(surface, theme.ACCENT,
+                                       (int(x), int(y)), PLAYER_RADIUS + 14, 2)
                 surface.blit(sprite, (int(x - 23), int(y - 23)))
                 angle = float(player.get("a", 0))
                 tip = (x + math.cos(angle) * 30, y + math.sin(angle) * 30)
