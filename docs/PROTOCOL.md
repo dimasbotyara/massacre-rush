@@ -118,7 +118,9 @@ plays a map the host built in the in-game **map editor** (`map_name` selects
 the saved file). The host's server loads the file and streams the same
 `game:map` payload to everyone, so all players play the host's custom map
 together; if the file is missing on the host, the match is refused with
-`error.map_not_found`. Every generated map is
+`error.map_not_found`. Custom maps may also paint explicit spawn triggers
+(map-file `spawn` cells, 1 = team A, 2 = team B); without them the fair
+symmetric side spawns are used. Every generated map is
 mirrored by 180° rotation for fairness. It is sent exactly once per round and
 baked into one pygame surface on the client; identical maps reuse the baked
 surface. Snapshots contain

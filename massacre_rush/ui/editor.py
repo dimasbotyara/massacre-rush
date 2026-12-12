@@ -18,12 +18,13 @@ import pygame
 
 from ..mapstore import list_maps, load_map_data, save_map
 from ..render import theme
-from ..world import FLOOR_ART, OVERLAY_ART, World, _connected
+from ..world import FLOOR_ART, OVERLAY_ART, TILE_SIZE, World, _connected
 from .widgets import UIContext
 
 CELL = 30  # canvas pixels per grid cell at the base 1280x720 layout
 PAPER = (255, 255, 255)
 INK = (24, 26, 34)
+TEAM_BLUE = (80, 140, 255)
 
 
 @dataclass
@@ -38,7 +39,8 @@ class EditorState:
     solid: list[bool] = field(default_factory=list)
     frot: list[int] = field(default_factory=list)
     orot: list[int] = field(default_factory=list)
-    layer: str = "floor"          # "floor" | "object"
+    spawns: list[int] = field(default_factory=list)  # 0 none, 1 A, 2 B
+    layer: str = "floor"          # "floor" | "object" | "spawn"
     brush: str = "tiles"
     rotation: int = 0
     solid_brush: bool = True
@@ -56,7 +58,9 @@ class EditorState:
         if not self.in_canvas(cx, cy):
             return
         i = self.index(cx, cy)
-        if self.layer == "floor":
+        if self.layer == "spawn":
+            self.spawns[i] = 1 if self.brush == "spawn_a" else 2
+        elif self.layer == "floor":
             self.floors[i] = self.brush
             self.frot[i] = self.rotation & 3
         else:
@@ -65,22 +69,27 @@ class EditorState:
             self.solid[i] = self.solid_brush if self.brush else False
 
     def erase(self, cx: int, cy: int) -> None:
+        """Erase the topmost thing at the cell: object first, then the spawn
+        trigger, then the floor (back to blank paper). Always makes progress
+        on every click, regardless of the active layer."""
         if not self.in_canvas(cx, cy):
             return
         i = self.index(cx, cy)
-        if self.layer == "floor":
-            self.floors[i] = "tiles"
-            self.frot[i] = 0
-        else:
+        if self.overlays[i]:
             self.overlays[i] = ""
             self.orot[i] = 0
             self.solid[i] = False
+        elif self.spawns[i]:
+            self.spawns[i] = 0
+        else:
+            self.floors[i] = "tile"
+            self.frot[i] = 0
 
     def to_world(self) -> World:
         return World(seed=0, cols=self.cols, rows=self.rows, fixed=True,
                      floors=list(self.floors), overlays=list(self.overlays),
                      solid=list(self.solid), frot=list(self.frot),
-                     orot=list(self.orot))
+                     orot=list(self.orot), spawns=list(self.spawns))
 
     def load_world(self, world: World) -> None:
         self.cols, self.rows = world.cols, world.rows
@@ -89,17 +98,19 @@ class EditorState:
         self.solid = list(world.solid)
         self.frot = list(world.frot)
         self.orot = list(world.orot)
+        self.spawns = list(world.spawns or [0] * (world.cols * world.rows))
 
 
 def _blank_grid(cols: int, rows: int) -> EditorState:
-    """A fresh canvas: uniform floor plus the indestructible frame."""
+    """A fresh canvas: blank paper floor plus the framed border walls."""
     state = EditorState(cols=cols, rows=rows)
     size = cols * rows
-    state.floors = ["tiles"] * size
+    state.floors = ["tile"] * size
     state.overlays = [""] * size
     state.solid = [False] * size
     state.frot = [0] * size
     state.orot = [0] * size
+    state.spawns = [0] * size
 
     def put(px: int, py: int, art: str, rot: int) -> None:
         for qx, qy, dr in ((px, py, 0), (cols - 1 - px, rows - 1 - py, 2)):
@@ -140,15 +151,29 @@ def _warnings(state: EditorState) -> list[str]:
     from ..i18n import t
     world = state.to_world()
     out: list[str] = []
-    start = (2, world.rows // 2)
-    goal = (world.cols - 3, world.rows // 2)
+    team_cells: dict[int, list[tuple[int, int]]] = {1: [], 2: []}
+    blocked = False
+    for cy in range(world.rows):
+        for cx in range(world.cols):
+            mark = state.spawns[world.index(cx, cy)]
+            if not mark:
+                continue
+            team_cells[mark].append((cx, cy))
+            if world.collides((cx + 0.5) * TILE_SIZE,
+                              (cy + 0.5) * TILE_SIZE, 19):
+                blocked = True
+    if blocked:
+        out.append(t("editor.warn_spawns"))
+    if bool(team_cells[1]) != bool(team_cells[2]):
+        out.append(t("editor.warn_spawns_missing"))
+    if team_cells[1] and team_cells[2]:
+        start = team_cells[1][0]
+        goal = team_cells[2][0]
+    else:
+        start = (2, world.rows // 2)
+        goal = (world.cols - 3, world.rows // 2)
     if not _connected(world.solid, world.cols, world.rows, start, goal):
         out.append(t("editor.warn_connected"))
-    for team in (0, 1):
-        for x, y in world.spawn_points(team, 2):
-            if world.collides(x, y, 19):
-                out.append(t("editor.warn_spawns"))
-                break
     return out
 
 
@@ -219,21 +244,52 @@ def draw_editor(ui: UIContext, app: Any) -> None:
     panel = pygame.Rect(sx(16), sx(72), sx(288), sx(632))
     ui.panel(surface, panel)
     half = (panel.width - sx(24)) // 2
+    third = (panel.width - sx(20)) // 3
     if ui.button(surface, pygame.Rect(panel.x + sx(8), panel.y + sx(8),
-                                      half, sx(36)),
-                 t("editor.layer_floor"), size=14,
+                                      third, sx(36)),
+                 t("editor.layer_floor"), size=12,
                  primary=state.layer == "floor"):
         state.layer = "floor"
-        state.brush = "tiles" if state.brush not in FLOOR_ART else state.brush
-    if ui.button(surface, pygame.Rect(panel.x + sx(16) + half, panel.y + sx(8),
-                                      half, sx(36)),
-                 t("editor.layer_object"), size=14,
+        state.brush = state.brush if state.brush in FLOOR_ART else "tiles"
+    if ui.button(surface, pygame.Rect(panel.x + sx(10) + third, panel.y + sx(8),
+                                      third, sx(36)),
+                 t("editor.layer_object"), size=12,
                  primary=state.layer == "object"):
         state.layer = "object"
         if state.brush not in OVERLAY_ART or state.brush == "":
             state.brush = "wall"
+    if ui.button(surface, pygame.Rect(panel.x + sx(12) + 2 * third,
+                                      panel.y + sx(8), third, sx(36)),
+                 t("editor.layer_spawn"), size=12,
+                 primary=state.layer == "spawn"):
+        state.layer = "spawn"
+        if state.brush not in ("spawn_a", "spawn_b"):
+            state.brush = "spawn_a"
 
-    items = (FLOOR_ART if state.layer == "floor" else OVERLAY_ART[1:])
+    top = panel.y + sx(52)
+    if state.layer == "spawn":
+        items: tuple[str, ...] = ()
+        for n, (key, label, color) in enumerate((
+                ("spawn_a", t("editor.spawn_a"), TEAM_BLUE),
+                ("spawn_b", t("editor.spawn_b"), theme.RED))):
+            cell = pygame.Rect(panel.x + sx(8), top + n * sx(66),
+                               panel.width - sx(16), sx(58))
+            selected = state.brush == key
+            ui.panel(surface, cell,
+                     theme.PANEL_LIGHT if selected
+                     or cell.collidepoint(ui.mouse) else theme.PANEL,
+                     color if selected else theme.BORDER, radius=7)
+            ui.icon(surface, (cell.x + sx(14), cell.y + sx(16)), "footprints",
+                    sx(26), color)
+            label_img = app.assets.fit_text(label, cell.width - sx(62), "ui",
+                                            15,
+                                            theme.TEXT if selected
+                                            else theme.MUTED)
+            surface.blit(label_img, (cell.x + sx(50), cell.y + sx(20)))
+            if cell.collidepoint(ui.mouse) and ui.click:
+                state.brush = key
+    else:
+        items = (FLOOR_ART if state.layer == "floor" else OVERLAY_ART[1:])
     cols_n = 3
     cell_w = (panel.width - sx(16)) // cols_n
     cell_h = sx(58)
@@ -305,6 +361,13 @@ def draw_editor(ui: UIContext, app: Any) -> None:
             i = state.index(cx, cy)
             pos = (canvas.x + cx * size, canvas.y + cy * size)
             surface.blit(sprite(state.floors[i], state.frot[i], size), pos)
+            if state.spawns[i]:
+                marker = pygame.Surface((size, size), pygame.SRCALPHA)
+                marker.fill((80, 140, 255, 80) if state.spawns[i] == 1
+                            else (255, 95, 109, 80))
+                surface.blit(marker, pos)
+                pygame.draw.rect(surface, TEAM_BLUE if state.spawns[i] == 1
+                                 else theme.RED, (*pos, size, size), 1)
             if state.overlays[i]:
                 surface.blit(sprite(state.overlays[i], state.orot[i], size),
                              pos)
