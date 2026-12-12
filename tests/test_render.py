@@ -118,3 +118,41 @@ def test_dynamic_layer_and_hud_render(headless_display) -> None:
              {"ping": 24, "fps": 60, "show_fps": True, "rounds": 5,
               "build": {"sharp_rounds": 2}}, 0.016)
     pygame.display.flip()
+
+
+def test_hud_killfeed_scoreboard_and_spectator(headless_display) -> None:
+    assets = AssetStore()
+    hud = HUD(assets)
+    snapshot = decode_snapshot({
+        "p": "fighting", "r": 2, "t": 109.0, "rt": 300.0, "sc": [1, 1],
+        "pl": [
+            {"i": "me", "n": "Nova", "tm": 0, "x": 500, "y": 500,
+             "h": 80, "mh": 100, "al": 1, "k": 3, "d": 1, "as": 2,
+             "dd": 940.5, "bt": 0, "dm": 0},
+            {"i": "bot", "n": "BOT Vex", "tm": 1, "x": 700, "y": 520,
+             "h": 0, "mh": 100, "al": 0, "k": 1, "d": 3, "as": 0,
+             "dd": 610.0, "bt": 1, "dm": 0},
+        ],
+        "kf": [
+            {"id": 1, "k": "Nova", "v": "BOT Vex", "i": "crosshair",
+             "w": "bullet", "kt": 0, "vt": 1, "t": 108.2, "r": 2},
+            {"id": 2, "k": "", "v": "BOT Vex", "i": "skull",
+             "w": "zone", "kt": -1, "vt": 1, "t": 108.8, "r": 2},
+        ],
+        "z": {"x": 960, "y": 640, "r": 300, "a": 1, "s": 1,
+              "d": 5, "t0": 105, "next": 150},
+    })
+    assert len(snapshot["kf"]) == 2
+    info = {
+        "ping": 31, "fps": 60, "show_fps": True, "rounds": 5,
+        "build": {"sharp_rounds": 2}, "scoreboard": True,
+        "spectating": True, "spectate_target": "Nova",
+        "spectators": 2, "training": True,
+    }
+    hud.draw(headless_display, snapshot, "me", info, 0.016)
+    assert hud.pulse > 0
+    width, height = headless_display.get_size()
+    hud.draw_scoreboard(headless_display, snapshot, "me", info,
+                        width, height, 1.0)
+    hud.draw_spectator(headless_display, info, width, height, 1.0)
+    pygame.display.flip()

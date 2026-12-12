@@ -18,8 +18,10 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping
 
 from .constants import (
+    BOT_SKILL,
     BULLET_RADIUS,
     DT,
+    KILL_ICONS,
     MAX_BULLETS,
     PICKUP_RADIUS,
     PLAYER_RADIUS,
@@ -31,6 +33,7 @@ from .constants import (
     GameSettings,
     InputState,
     PlayerStats,
+    normalize_biome,
 )
 from .deadzone import DeadZone
 from .upgrades import apply_upgrade, build_offers, picks_for_round
@@ -60,6 +63,8 @@ class Player:
     slot: int = 0
     connected: bool = True
     ready: bool = False
+    is_bot: bool = False
+    bot_skill: float = 0.84
 
     x: float = 0.0
     y: float = 0.0
@@ -97,8 +102,13 @@ class Player:
 
     kills: int = 0
     deaths: int = 0
+    assists: int = 0
     damage_dealt: float = 0.0
     last_seq: int = 0
+    recent_attackers: list[tuple[str, float]] = field(default_factory=list)
+    bot_timer: float = 0.0
+    bot_strafe: float = 1.0
+    bot_target: str = ""
 
     @property
     def max_hp(self) -> float:
@@ -127,8 +137,19 @@ class Player:
         self.used_second_wind = False
         self.last_hit_by = ""
         self.drone_cd = 0.0
-        self.kills = 0
+        # K/D/A and damage are *match* totals, not per-round totals, so the
+        # Tab scoreboard keeps accumulating between rounds.
+        self.recent_attackers.clear()
+        self.bot_timer = 0.0
+        self.bot_strafe = 1.0
+        self.bot_target = ""
         self.angle = 0.0 if self.team == TEAM_A else math.pi
+
+    def note_attack(self, attacker_id: str, now: float) -> None:
+        """Remember recent enemies for assist credit (last 6 seconds)."""
+        self.recent_attackers.append((attacker_id, now))
+        self.recent_attackers = [(pid, at) for pid, at in self.recent_attackers
+                                 if now - at <= 6.0][-12:]
 
     def effective_speed(self) -> float:
         speed = self.stats.speed * self.slow_factor
@@ -216,6 +237,8 @@ class Simulation:
                 team=int(info.get("team", TEAM_A)),
                 slot=int(info.get("slot", 0)),
                 connected=bool(info.get("connected", True)),
+                is_bot=bool(info.get("is_bot", False)),
+                bot_skill=BOT_SKILL.get(self.settings.bot_difficulty, 0.84),
             )
         self.phase: str = "draft"
         self.phase_time: float = 0.0
@@ -231,6 +254,7 @@ class Simulation:
         self.mines: list[Mine] = []
         self.orbs: list[Orb] = []
         self.events: list[dict[str, Any]] = []
+        self.kill_feed: list[dict[str, Any]] = []
         self._next_id = 1
 
         self.offers: dict[str, list[dict[str, Any]]] = {}
@@ -276,7 +300,10 @@ class Simulation:
         self.used_cards = set()
         self.picks_total = {}
         self.picks_done = {}
-        for pid, player in self.players.items():
+        # Humans draft first; bots take whatever is left and pick immediately.
+        order = sorted(self.players, key=lambda pid: self.players[pid].is_bot)
+        for pid in order:
+            player = self.players[pid]
             total = picks_for_round(self.settings, self.round_no,
                                     self.team_size(pid), player.stats)
             self.picks_total[pid] = total
@@ -289,6 +316,7 @@ class Simulation:
                       if self.team_size(pid) == 1 and self.settings.solo_bonus
                       and self.round_no % 2 == 0
                   ])
+        self._auto_pick_bots()
 
     def _offer_for(self, pid: str) -> None:
         player = self.players[pid]
@@ -311,6 +339,27 @@ class Simulation:
         # keep only the last ~24 offered cards in the "recently seen" window
         if len(self.history[pid]) > 24:
             self.history[pid] = set(list(self.history[pid])[-24:])
+
+    def _auto_pick_bots(self) -> None:
+        """Bots never wait at the draft screen — they choose immediately."""
+        for pid, player in self.players.items():
+            if not player.is_bot or self.phase != "draft":
+                continue
+            while self.picks_done.get(pid, 0) < self.picks_total.get(pid, 0):
+                cards = self.offers.get(pid) or []
+                if not cards:
+                    self._offer_for(pid)
+                    cards = self.offers.get(pid) or []
+                if not cards:
+                    self.picks_done[pid] = self.picks_total[pid]
+                    break
+                chosen = self.rng.choice(cards)["id"]
+                if not self.pick(pid, chosen):
+                    self.picks_done[pid] = self.picks_total[pid]
+                if self.phase != "draft":
+                    return
+        if self.phase == "draft" and self.all_picked():
+            self.begin_fighting()
 
     def pick(self, pid: str, upgrade_id: str) -> bool:
         if self.phase != "draft" or pid not in self.players:
@@ -359,7 +408,7 @@ class Simulation:
     # -- rounds ------------------------------------------------------------
     def begin_fighting(self) -> None:
         seed = (self.match_seed + self.round_no * 7919) & 0x7FFFFFFF
-        self.world = World(seed=seed)
+        self.world = World(seed=seed, biome=normalize_biome(self.settings.biome))
         self.zone = DeadZone.create(self.settings, self.world, seed)
         self.bullets.clear()
         self.mines.clear()
@@ -420,8 +469,12 @@ class Simulation:
         for player in self.players.values():
             player.stats, player.flags = PlayerStats(), set()
             player.build.clear()
+            player.kills = 0
             player.deaths = 0
+            player.assists = 0
             player.damage_dealt = 0.0
+            player.recent_attackers.clear()
+        self.kill_feed.clear()
         self.history = {pid: set() for pid in self.players}
         self.match_seed = self.settings.map_seed or random.randrange(1, 2**31 - 1)
         self.begin_draft()
@@ -502,7 +555,62 @@ class Simulation:
             self.emit("health_decider", a=round(a, 1), b=round(b, 1))
             self.finish_round(winner, "timeout")
 
+    def _bot_input(self, player: Player, dt: float) -> None:
+        """Lightweight authoritative AI for training bots.
+
+        Bots chase/strafe the nearest enemy, lead their aim slightly, avoid the
+        dead zone and fire only when they have line of sight.  Difficulty only
+        changes aim jitter and aggression, never their base stats — a bot always
+        plays by the same rules as a human.
+        """
+        assert self.world is not None
+        skill = max(0.4, min(1.2, player.bot_skill))
+        player.bot_timer -= dt
+        if player.bot_timer <= 0:
+            player.bot_timer = 0.45 + self.rng.random() * 0.9
+            player.bot_strafe = self.rng.choice((-1.0, 1.0))
+
+        target = self._nearest_enemy(player, 1200)
+        if target is None:
+            target = self._nearest_enemy_from(player.x, player.y, player, 1e9)
+        if target is None:
+            ax, ay = 1.0, 0.0
+            mx, my = _unit(WORLD_W / 2 - player.x, WORLD_H / 2 - player.y)
+            shoot = False
+        else:
+            dx, dy = target.x - player.x, target.y - player.y
+            distance = max(1.0, math.hypot(dx, dy))
+            jitter = (1.2 - skill) * 70.0
+            ax, ay = _unit(dx + self.rng.uniform(-jitter, jitter),
+                           dy + self.rng.uniform(-jitter, jitter))
+            los = not self.world.line_blocked(player.x, player.y, target.x, target.y)
+            if distance > 340:
+                mx, my = ax, ay
+            elif distance < 165:
+                mx, my = -ax * 0.85, -ay * 0.85
+            else:
+                mx, my = -ay * player.bot_strafe, ax * player.bot_strafe
+            shoot = los and distance < 720
+            player.bot_target = target.id
+
+        if self.zone is not None and self.zone.active:
+            zx, zy = self.zone.center
+            zdx, zdy = player.x - zx, player.y - zy
+            zdist = math.hypot(zdx, zdy)
+            if zdist < self.zone.radius + 130:
+                ux, uy = _unit(zdx, zdy) if zdist > 1 else (1.0, 0.0)
+                mx += ux * 1.6
+                my += uy * 1.6
+        mx, my = _unit(mx, my)
+        dash = (player.dash_cd <= 0 and target is not None
+                and 200 < math.hypot(target.x - player.x, target.y - player.y) < 460
+                and self.rng.random() < 0.035 * skill)
+        player.inp = InputState(mx=mx, my=my, ax=ax, ay=ay,
+                                shoot=shoot, dash=dash)
+
     def _step_player(self, player: Player, dt: float) -> None:
+        if player.is_bot and self.phase == "fighting":
+            self._bot_input(player, dt)
         stats = player.stats
         # cooldowns / statuses
         player.shoot_cd = max(0.0, player.shoot_cd - dt)
@@ -628,8 +736,10 @@ class Simulation:
         target.hp -= amount
         if source is not None:
             source.damage_dealt += amount
+            if source.id != target.id and source.team != target.team:
+                target.note_attack(source.id, self.round_time)
         if target.hp <= 0:
-            self._kill(target, source)
+            self._kill(target, source, kind)
 
     def damage(self, target: Player, amount: float, source: Player | None,
                kind: str = "bullet", crit: bool = False,
@@ -662,6 +772,8 @@ class Simulation:
             source.damage_dealt += amount
             if source.stats.lifesteal > 0:
                 self.heal(source, amount * source.stats.lifesteal)
+            if source.id != target.id and source.team != target.team:
+                target.note_attack(source.id, self.round_time)
         target.last_hit_by = source.id if source else ""
         self.emit("hit", x=target.x, y=target.y, d=round(amount, 1),
                   crit=1 if crit else 0, p=target.id, by=source.id if source else "")
@@ -691,7 +803,15 @@ class Simulation:
             if math.hypot(source.x - target.x, source.y - target.y) < 240:
                 self.raw_damage(source, 7.0, "static")
         if target.hp <= 0:
-            self._kill(target, source)
+            weapon = kind
+            if bullet is not None:
+                if "explosive" in bullet.flags:
+                    weapon = "explosion"
+                elif "chain" in bullet.flags:
+                    weapon = "chain"
+                elif bullet.kind in KILL_ICONS:
+                    weapon = bullet.kind
+            self._kill(target, source, weapon)
         return amount
 
     def heal(self, player: Player, amount: float) -> None:
@@ -707,7 +827,8 @@ class Simulation:
                 player.shield = min(player.max_shield + 40,
                                     player.shield + (amount - max(0.0, room)))
 
-    def _kill(self, target: Player, source: Player | None) -> None:
+    def _kill(self, target: Player, source: Player | None,
+              weapon: str = "default") -> None:
         if "second_wind" in target.flags and not target.used_second_wind:
             target.used_second_wind = True
             target.hp = target.max_hp * 0.4
@@ -718,8 +839,39 @@ class Simulation:
         target.hp = 0.0
         target.alive = False
         target.deaths += 1
+
+        killer_id = source.id if source and source.id != target.id else ""
+        killer_name = source.name if source and source.id != target.id else ""
+        killer_team = source.team if source and source.id != target.id else -1
+        icon = KILL_ICONS.get(weapon, KILL_ICONS["default"])
+
+        # Assist credit: unique enemies who damaged the victim in the last 6 s.
+        now = self.round_time
+        helpers = dict.fromkeys(
+            pid for pid, at in target.recent_attackers
+            if now - at <= 6.0 and pid != killer_id
+        )
+        for pid in helpers:
+            helper = self.players.get(pid)
+            if helper is not None and helper.team != target.team:
+                helper.assists += 1
+        target.recent_attackers.clear()
+
+        self.kill_feed.append({
+            "id": self.new_id(),
+            "k": killer_name,
+            "v": target.name,
+            "i": icon,
+            "w": weapon,
+            "kt": killer_team,
+            "vt": target.team,
+            "t": round(now, 2),
+            "r": self.round_no,
+        })
+        self.kill_feed = self.kill_feed[-8:]
         self.emit("kill", x=target.x, y=target.y, p=target.id,
-                  by=source.id if source else "")
+                  by=killer_id, w=weapon, i=icon,
+                  k=killer_name, v=target.name)
         self.orbs.append(Orb(self.new_id(), target.x, target.y))
         if "revenge" in target.flags:
             self.emit("explosion", x=target.x, y=target.y, r=140, p=target.id)
@@ -968,6 +1120,9 @@ class Simulation:
                     "a": round(p.angle, 2), "h": round(max(0.0, p.hp), 1),
                     "mh": round(p.max_hp, 1), "s": round(p.shield, 1),
                     "al": 1 if p.alive else 0, "k": p.kills,
+                    "d": p.deaths, "as": p.assists,
+                    "dd": round(p.damage_dealt, 1),
+                    "bt": 1 if p.is_bot else 0,
                     "dc": round(p.dash_cd, 2), "dm": round(p.dash_cd / max(0.1, p.stats.dash_cd), 2),
                     "f": sorted(p.flags), "cn": 1 if p.connected else 0,
                 }
@@ -980,6 +1135,7 @@ class Simulation:
             ],
             "m": [[m.id, round(m.x, 1), round(m.y, 1), round(m.ttl, 1)] for m in self.mines],
             "o": [[o.id, round(o.x, 1), round(o.y, 1), round(o.ttl, 1)] for o in self.orbs],
+            "kf": list(self.kill_feed[-6:]),
             "z": self.zone.snapshot(self.round_time) if self.zone else {},
             "res": self.round_result,
             "mw": self.match_winner,
@@ -1007,4 +1163,5 @@ class Simulation:
             "seed": self.match_seed,
             "settings": self.settings.to_dict(),
             "phase": self.phase,
+            "spectating": pid not in self.players,
         }

@@ -29,6 +29,7 @@ class Ev:
     ROOM_TEAM = "room:team"
     ROOM_READY = "room:ready"
     ROOM_START = "room:start"
+    ROOM_SPECTATE = "room:spectate"
     ROOM_ERROR = "room:error"
     # game
     GAME_INPUT = "game:input"
@@ -131,7 +132,7 @@ def decode_snapshot(raw: dict[str, Any]) -> dict[str, Any]:
         "t": float(raw.get("t", 0) or 0),
         "rt": float(raw.get("rt", 300) or 300),
         "sc": [int(v) for v in (raw.get("sc") or [0, 0])[:2]],
-        "pl": [], "b": [], "m": [], "o": [],
+        "pl": [], "b": [], "m": [], "o": [], "kf": [],
         "z": raw.get("z") if isinstance(raw.get("z"), dict) else {},
         "res": raw.get("res") if isinstance(raw.get("res"), dict) else None,
         "mw": raw.get("mw"),
@@ -139,6 +140,9 @@ def decode_snapshot(raw: dict[str, Any]) -> dict[str, Any]:
     for player in raw.get("pl") or []:
         if isinstance(player, dict):
             result["pl"].append(player)
+    for entry in raw.get("kf") or []:
+        if isinstance(entry, dict):
+            result["kf"].append(entry)
     for key in ("b", "m", "o"):
         for item in raw.get(key) or []:
             if isinstance(item, list):

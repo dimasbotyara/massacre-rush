@@ -13,6 +13,7 @@ from __future__ import annotations
 import queue
 import threading
 import time
+from collections import deque
 from typing import Any
 
 import socketio
@@ -47,7 +48,9 @@ class NetClient:
         self.connecting = False
         self.server_version = ""
         self.ping_ms = 0
+        self.ping_samples: deque[int] = deque(maxlen=5)
         self._ping_sent = 0.0
+        self.is_spectator = False
         self._register()
 
     # -- event plumbing ----------------------------------------------------
@@ -104,6 +107,7 @@ class NetClient:
         def room_state(data: dict) -> None:
             if isinstance(data, dict):
                 self.room_code = str(data.get("code") or self.room_code)
+                self.is_spectator = bool(data.get("spectating"))
                 token = str(data.get("token") or "")
                 if token:
                     self.token = token
@@ -150,7 +154,9 @@ class NetClient:
         @sio.on(Ev.PONG)
         def pong(data: dict) -> None:
             if self._ping_sent:
-                self.ping_ms = int((time.time() - self._ping_sent) * 1000)
+                rtt = max(0, int((time.time() - self._ping_sent) * 1000))
+                self.ping_samples.append(rtt)
+                self.ping_ms = int(sum(self.ping_samples) / len(self.ping_samples))
                 self._ping_sent = 0.0
             self._push(Ev.PONG, data)
 
@@ -232,6 +238,13 @@ class NetClient:
         self.send(Ev.ROOM_JOIN, {"code": code, "name": name or self.name,
                                  "token": token})
 
+    def spectate_room(self, code: str, name: str = "") -> None:
+        """Join a room as a camera-only spectator (even during a match)."""
+        code = code.strip().upper()
+        self.room_code = code
+        self.is_spectator = True
+        self.send(Ev.ROOM_SPECTATE, {"code": code, "name": name or self.name})
+
     def leave_room(self) -> None:
         self.send(Ev.ROOM_LEAVE)
         if self.config and self.room_code:
@@ -239,6 +252,7 @@ class NetClient:
             self.config.save()
         self.room_code = ""
         self.token = ""
+        self.is_spectator = False
 
     def update_settings(self, settings: dict) -> None:
         self.send(Ev.ROOM_SETTINGS, {"settings": settings})
