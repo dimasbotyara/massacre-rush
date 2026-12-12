@@ -336,3 +336,20 @@ def test_file_map_is_played(tmp_path, monkeypatch) -> None:
     missing = make_sim(rounds=1, map_mode="file", map_name="gone")
     finish_draft(missing)
     assert any(name == "grass" for name in missing.world.floors)
+
+
+def test_small_custom_map_is_playable(tmp_path, monkeypatch) -> None:
+    from massacre_rush import mapstore
+    from massacre_rush.ui.editor import _blank_grid
+
+    monkeypatch.setenv("MASSACRE_RUSH_CONFIG_DIR", str(tmp_path))
+    state = _blank_grid(20, 12)
+    mapstore.save_map("small", state.to_world().to_map_data("small"))
+    sim = make_sim(rounds=1, map_mode="file", map_name="small")
+    finish_draft(sim)
+    assert sim.world.cols == 20 and sim.world.rows == 12
+    assert sim.world.width_px == 20 * 64 and sim.world.height_px == 12 * 64
+    for team in (0, 1):
+        for x, y in sim.world.spawn_points(team, 2):
+            assert 0 < x < sim.world.width_px
+            assert 0 < y < sim.world.height_px

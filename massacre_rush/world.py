@@ -25,9 +25,7 @@ from typing import Any, Iterable
 from .constants import (
     TILE_SIZE,
     WORLD_COLS,
-    WORLD_H,
     WORLD_ROWS,
-    WORLD_W,
 )
 
 # --- art vocabulary (names = files in the scribble pack root) ---------------
@@ -35,15 +33,37 @@ FLOOR_ART = (
     "tile", "tiles", "tiles_center", "tiles_corner", "tiles_cracked",
     "tiles_decorative", "wood", "planks", "carpet", "grass", "water",
     "puddle", "floor_path", "floor_path_crossing", "floor_door_open",
-    "floor_arrow_head",
+    "floor_arrow_head", "floor_path_curve", "floor_arrow", "floor_arrow_circle",
+    "floor_arrow_curve", "floor_track", "floor_track_crossing",
+    "floor_track_curve", "floor_track_cart", "floor_trap",
+    "floor_trapdoor_round", "floor_trapdoor_square",
 )
-WALL_ART = ("wall", "wall_corner", "wall_edge", "wall_half", "inner_round")
+WALL_ART = (
+    "wall", "wall_corner", "wall_edge", "wall_half", "inner_round",
+    "wall_curve", "wall_damaged", "wall_demolished", "wall_diagonal",
+    "wall_secret", "wall_trap", "inner_diagonal", "inner_long_diagonal",
+    "inner_long_round",
+)
 PROP_ART = (
     "bed", "bed_luxurious", "chest", "coffin", "crate", "crate_small",
     "barrel", "barrels", "barrels_stacked", "chair", "tree",
+    "cart", "table", "door_closed", "door_open", "stairs_down",
+    "stairs_down_detail", "trap", "trap_door", "trapdoor_round",
+    "trapdoor_square",
 )
-DECOR_ART = ("campfire", "plants", "bridge", "doorway", "dragon")
+DECOR_ART = (
+    "campfire", "plants", "bridge", "doorway", "dragon", "bridge_end",
+    "arrow", "arrow_circle", "arrow_curve", "arrow_head",
+)
 SOLID_PROPS = frozenset(PROP_ART) | frozenset(WALL_ART)
+# overlays you can walk through even though they live in PROP/WALL groups
+PASSABLE_ART = frozenset((
+    "door_open", "stairs_down", "stairs_down_detail", "trap", "trap_door",
+    "trapdoor_round", "trapdoor_square", "bridge_end",
+    "arrow", "arrow_circle", "arrow_curve", "arrow_head",
+    "wall_edge", "wall_secret", "wall_trap", "wall_damaged", "wall_demolished",
+))
+AUTO_SOLID = SOLID_PROPS - PASSABLE_ART
 OVERLAY_ART = ("",) + WALL_ART + PROP_ART + DECOR_ART
 ART_INDEX = {name: index for index, name in enumerate(OVERLAY_ART)}
 FLOOR_INDEX = {name: index for index, name in enumerate(FLOOR_ART)}
@@ -84,6 +104,14 @@ class World:
                 self.seed, self.cols, self.rows)
         if self.spawns is None:
             self.spawns = [0] * (self.cols * self.rows)
+
+    @property
+    def width_px(self) -> float:
+        return self.cols * TILE_SIZE
+
+    @property
+    def height_px(self) -> float:
+        return self.rows * TILE_SIZE
 
     # -- indexing ----------------------------------------------------------
     def index(self, cx: int, cy: int) -> int:
@@ -140,8 +168,8 @@ class World:
     def resolve(self, x: float, y: float, radius: float,
                 dx: float, dy: float) -> tuple[float, float]:
         """Move a circle by (dx, dy), sliding along walls.  Returns new pos."""
-        x = max(radius, min(WORLD_W - radius, x))
-        y = max(radius, min(WORLD_H - radius, y))
+        x = max(radius, min(self.width_px - radius, x))
+        y = max(radius, min(self.height_px - radius, y))
         if not self.collides(x + dx, y, radius):
             x += dx
         elif not self.collides(x, y, radius):
@@ -157,8 +185,8 @@ class World:
             for _ in range(steps):
                 if not self.collides(x, y + dy / steps, radius):
                     y += dy / steps
-        return (max(radius, min(WORLD_W - radius, x)),
-                max(radius, min(WORLD_H - radius, y)))
+        return (max(radius, min(self.width_px - radius, x)),
+                max(radius, min(self.height_px - radius, y)))
 
     def line_blocked(self, x1: float, y1: float, x2: float, y2: float,
                      step: float = 24.0) -> bool:
@@ -190,8 +218,8 @@ class World:
             n = len(painted)
             return [painted[(i * n) // max(1, count)] for i in range(count)]
         points: list[tuple[float, float]] = []
-        base_x = TILE_SIZE * 2.6 if team == 0 else WORLD_W - TILE_SIZE * 2.6
-        center_y = WORLD_H / 2
+        base_x = TILE_SIZE * 2.6 if team == 0 else self.width_px - TILE_SIZE * 2.6
+        center_y = self.height_px / 2
         spread = TILE_SIZE * 1.7
         for i in range(max(1, count)):
             offset = (i - (count - 1) / 2.0) * spread
@@ -218,20 +246,20 @@ class World:
     def random_open_point(self, rng: random.Random, margin: float = 2.0) -> tuple[float, float]:
         """A point in free space (used for the dead zone centre and orbs)."""
         for _ in range(200):
-            x = rng.uniform(margin * TILE_SIZE, WORLD_W - margin * TILE_SIZE)
-            y = rng.uniform(margin * TILE_SIZE, WORLD_H - margin * TILE_SIZE)
+            x = rng.uniform(margin * TILE_SIZE, self.width_px - margin * TILE_SIZE)
+            y = rng.uniform(margin * TILE_SIZE, self.height_px - margin * TILE_SIZE)
             if not self.collides(x, y, 28):
                 return x, y
-        return WORLD_W / 2, WORLD_H / 2
+        return self.width_px / 2, self.height_px / 2
 
     def distance_to_wall(self, x: float, y: float) -> float:
         """Distance from a point to the nearest arena wall (the map border)."""
-        return min(x, y, WORLD_W - x, WORLD_H - y)
+        return min(x, y, self.width_px - x, self.height_px - y)
 
     def distance_to_farthest_corner(self, x: float, y: float) -> float:
         return max(
             math.hypot(x - px, y - py)
-            for px in (0, WORLD_W) for py in (0, WORLD_H)
+            for px in (0, self.width_px) for py in (0, self.height_px)
         )
 
     # -- network -----------------------------------------------------------

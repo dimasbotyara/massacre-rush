@@ -85,3 +85,131 @@ def test_explicit_spawns_drive_spawn_points() -> None:
     # without painted spawns the fair symmetric fallback is used
     fallback = state.to_world().spawn_points(0, 2)
     assert len(fallback) == 2 and fallback[0][0] < 15 * 64
+
+
+def test_eraser_scopes_erase_exactly_the_chosen_layers() -> None:
+    state = _blank_grid(10, 8)
+    state.layer, state.brush = "floor", "grass"
+    state.paint(2, 2)
+    state.layer, state.brush = "object", "chair"
+    state.paint(2, 2)
+    state.layer, state.brush = "spawn", "spawn_a"
+    state.paint(2, 2)
+    i = state.index(2, 2)
+
+    state.erase(2, 2, "object")
+    assert state.overlays[i] == "" and state.floors[i] == "grass"
+    assert state.spawns[i] == 1
+    state.erase(2, 2, "spawn")
+    assert state.spawns[i] == 0 and state.floors[i] == "grass"
+    state.erase(2, 2, "floor")
+    assert state.floors[i] == BLANK_FLOOR
+
+    state.paint(2, 2)  # grass again
+    state.layer, state.brush = "object", "chair"
+    state.paint(2, 2)
+    state.erase(2, 2, "all")   # one click clears the whole cell
+    assert (state.floors[i], state.overlays[i], state.spawns[i]) \
+        == (BLANK_FLOOR, "", 0)
+
+
+def test_fill_floods_the_active_layer() -> None:
+    state = _blank_grid(12, 8)
+    state.layer, state.brush, state.rotation = "floor", "water", 1
+    state.fill(4, 4)            # blank paper everywhere -> fill the map
+    assert all(name == "water" for name in state.floors)
+    assert all(rot == 1 for rot in state.frot)
+
+    state.layer, state.brush = "object", "chair"
+    state.solid_brush = True
+    state.fill(0, 0)            # fills only the empty-overlay region
+    assert state.overlays[state.index(0, 0)] == "chair"
+    assert state.overlays[state.index(1, 0)] == "wall"  # frame untouched
+
+    state.layer, state.brush = "spawn", "spawn_b"
+    state.fill(6, 3)            # blank marks everywhere -> whole map is B
+    assert all(mark == 2 for mark in state.spawns)
+
+
+def test_fill_respects_existing_boundaries() -> None:
+    state = _blank_grid(12, 8)
+    state.layer, state.brush = "floor", "wood"
+    for cy in range(8):
+        state.paint(6, cy)      # a full vertical barrier of wood floors
+    state.brush = "carpet"
+    state.fill(3, 3)
+    assert state.floors[state.index(3, 3)] == "carpet"
+    assert state.floors[state.index(5, 3)] == "carpet"
+    assert state.floors[state.index(6, 3)] == "wood"
+    assert state.floors[state.index(8, 3)] != "carpet"
+
+
+def test_rect_outline_and_filled() -> None:
+    state = _blank_grid(12, 8)
+    state.layer, state.brush = "floor", "wood"
+    state.rect_filled = False
+    state.drag_start, state.drag_end = (2, 2), (5, 4)
+    state.apply_rect()
+    assert state.floors[state.index(2, 2)] == "wood"
+    assert state.floors[state.index(5, 4)] == "wood"
+    assert state.floors[state.index(3, 3)] == BLANK_FLOOR, "inside stays blank"
+
+    state.rect_filled = True
+    state.brush = "carpet"
+    state.drag_start, state.drag_end = (2, 2), (5, 4)
+    state.apply_rect()
+    assert state.floors[state.index(3, 3)] == "carpet"
+    assert state.floors[state.index(6, 4)] == BLANK_FLOOR
+
+
+def test_picker_takes_art_rotation_and_solid() -> None:
+    state = _blank_grid(12, 8)
+    state.layer, state.brush, state.rotation = "floor", "wood", 2
+    state.paint(3, 3)
+    state.layer, state.brush = "object", "chair"
+    state.solid_brush = False
+    state.rotation = 1
+    state.paint(4, 4)
+    state.solid[4 * 12 + 4] = True
+
+    state.layer = "floor"
+    state.pick(3, 3)
+    assert state.brush == "wood" and state.rotation == 2
+    state.layer = "object"
+    state.pick(4, 4)
+    assert state.brush == "chair" and state.rotation == 1
+    assert state.solid_brush is True
+    state.layer = "spawn"
+    state.spawns[state.index(5, 5)] = 1
+    state.pick(5, 5)
+    assert state.brush == "spawn_a"
+
+
+def test_resize_keeps_content_and_frames_new_edges() -> None:
+    state = _blank_grid(20, 12)
+    state.layer, state.brush = "floor", "grass"
+    state.paint(1, 1)
+    state.resize(30, 20)
+    assert (state.cols, state.rows) == (30, 20)
+    assert state.floors[state.index(1, 1)] == "grass"
+    assert state.overlays[state.index(0, 0)] == "wall_corner"
+    assert state.overlays[state.index(29, 0)] == "wall_corner"
+    assert state.overlays[state.index(15, 10)] == "", "new area is blank"
+    assert state.overlays[state.index(19, 5)] == "", "old frame is cleaned up"
+    assert state.overlays[state.index(29, 19)] == "wall_corner"
+
+    state.resize(20, 12)        # crop back
+    assert (state.cols, state.rows) == (20, 12)
+    assert state.floors[state.index(1, 1)] == "grass"
+
+
+def test_new_palette_art_names_exist_as_files() -> None:
+    """Every palette entry must resolve to a real scribble-pack PNG."""
+    from pathlib import Path
+
+    from massacre_rush.world import FLOOR_ART, OVERLAY_ART
+
+    pack = Path("assets/kenney_scribble-dungeons/PNG/Default (64px)")
+    missing = [name for name in (*FLOOR_ART, *OVERLAY_ART[1:])
+               if not (pack / f"{name}.png").is_file()]
+    assert not missing, f"missing art: {missing}"

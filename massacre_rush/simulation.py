@@ -28,8 +28,6 @@ from .constants import (
     ROUND_BREAK_TIME,
     TEAM_A,
     TEAM_B,
-    WORLD_H,
-    WORLD_W,
     GameSettings,
     InputState,
     PlayerStats,
@@ -597,7 +595,8 @@ class Simulation:
             target = self._nearest_enemy_from(player.x, player.y, player, 1e9)
         if target is None:
             ax, ay = 1.0, 0.0
-            mx, my = _unit(WORLD_W / 2 - player.x, WORLD_H / 2 - player.y)
+            mx, my = _unit(self.world.width_px / 2 - player.x,
+                           self.world.height_px / 2 - player.y)
             shoot = False
         else:
             dx, dy = target.x - player.x, target.y - player.y
@@ -704,8 +703,10 @@ class Simulation:
             player.ky = 0.0
         ghost = "ghost_dash" in player.flags and player.dash_time > 0
         if ghost:
-            player.x = _clamp(player.x + vx * dt, PLAYER_RADIUS, WORLD_W - PLAYER_RADIUS)
-            player.y = _clamp(player.y + vy * dt, PLAYER_RADIUS, WORLD_H - PLAYER_RADIUS)
+            player.x = _clamp(player.x + vx * dt, PLAYER_RADIUS,
+                              self.world.width_px - PLAYER_RADIUS)
+            player.y = _clamp(player.y + vy * dt, PLAYER_RADIUS,
+                              self.world.height_px - PLAYER_RADIUS)
         else:
             player.x, player.y = self.world.resolve(player.x, player.y, PLAYER_RADIUS,
                                                     vx * dt, vy * dt)

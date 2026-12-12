@@ -119,21 +119,23 @@ class Renderer:
     # -- camera ------------------------------------------------------------
     def compute_camera(self, snapshot: dict[str, Any], local_id: str,
                        view: tuple[int, int]) -> tuple[float, float]:
-        target_x, target_y = WORLD_W / 2, WORLD_H / 2
+        world_w, world_h = (self.static.get_size() if self.static
+                            else (WORLD_W, WORLD_H))
+        target_x, target_y = world_w / 2, world_h / 2
         follow = self.follow_id or local_id
         for player in snapshot.get("pl", []):
             if player.get("i") == follow:
                 target_x, target_y = float(player.get("x", 0)), float(player.get("y", 0))
                 break
         vw, vh = view
-        if vw >= WORLD_W:
-            cam_x = -(vw - WORLD_W) / 2
+        if vw >= world_w:
+            cam_x = -(vw - world_w) / 2
         else:
-            cam_x = max(0.0, min(WORLD_W - vw, target_x - vw / 2))
-        if vh >= WORLD_H:
-            cam_y = -(vh - WORLD_H) / 2
+            cam_x = max(0.0, min(world_w - vw, target_x - vw / 2))
+        if vh >= world_h:
+            cam_y = -(vh - world_h) / 2
         else:
-            cam_y = max(0.0, min(WORLD_H - vh, target_y - vh / 2))
+            cam_y = max(0.0, min(world_h - vh, target_y - vh / 2))
         shake_x = shake_y = 0.0
         if self.shake > 0.01:
             shake_x = self._rng.uniform(-self.shake, self.shake)
@@ -222,8 +224,10 @@ class Renderer:
         if self.static is not None:
             surface.blit(self.static, (-int(cam_x), -int(cam_y)))
         else:
+            world_w, world_h = (self.static.get_size() if self.static
+                                else (WORLD_W, WORLD_H))
             pygame.draw.rect(surface, PAPER,
-                             pygame.Rect(-cam_x, -cam_y, WORLD_W, WORLD_H))
+                             pygame.Rect(-cam_x, -cam_y, world_w, world_h))
 
         zone = snapshot.get("z") or {}
         self._draw_zone(surface, zone, cam_x, cam_y, width, height)
