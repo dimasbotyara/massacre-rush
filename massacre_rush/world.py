@@ -73,6 +73,7 @@ class World:
     solid: list[bool] | None = None
     frot: list[int] | None = None
     orot: list[int] | None = None
+    spawns: list[int] | None = None   # per cell: 0 none, 1 team A, 2 team B
     fixed: bool = False
 
     def __post_init__(self) -> None:
@@ -81,6 +82,8 @@ class World:
             maker = generate_fixed_grid if self.fixed else generate_grid
             self.floors, self.overlays, self.solid, self.frot, self.orot = maker(
                 self.seed, self.cols, self.rows)
+        if self.spawns is None:
+            self.spawns = [0] * (self.cols * self.rows)
 
     # -- indexing ----------------------------------------------------------
     def index(self, cx: int, cy: int) -> int:
@@ -170,7 +173,22 @@ class World:
 
     # -- points ------------------------------------------------------------
     def spawn_points(self, team: int, count: int) -> list[tuple[float, float]]:
-        """Fair, symmetric spawn positions on the left (A) / right (B) side."""
+        """Spawn positions: painted spawn triggers first, symmetric sides as
+        the fallback (left for team A, right for team B)."""
+        assert self.spawns is not None
+        mark = team + 1
+        painted: list[tuple[float, float]] = []
+        for cy in range(self.rows):
+            for cx in range(self.cols):
+                if self.spawns[self.index(cx, cy)] != mark:
+                    continue
+                x = (cx + 0.5) * TILE_SIZE
+                y = (cy + 0.5) * TILE_SIZE
+                if not self.collides(x, y, 24):
+                    painted.append((x, y))
+        if painted:
+            n = len(painted)
+            return [painted[(i * n) // max(1, count)] for i in range(count)]
         points: list[tuple[float, float]] = []
         base_x = TILE_SIZE * 2.6 if team == 0 else WORLD_W - TILE_SIZE * 2.6
         center_y = WORLD_H / 2
@@ -270,6 +288,8 @@ class World:
             "solid": [1 if flag else 0 for flag in self.solid],
             "frot": list(self.frot),
             "orot": list(self.orot),
+            "spawn": list(self.spawns if self.spawns is not None
+                          else [0] * len(self.floors)),
         }
 
     @classmethod
@@ -293,13 +313,21 @@ class World:
             frot = [0] * size
         if len(orot) != size:
             orot = [0] * size
+        try:
+            spawn = [int(v) for v in data.get("spawn", [])]
+        except (TypeError, ValueError):
+            return None
+        spawn = [v if v in (1, 2) else 0 for v in spawn]
+        if len(spawn) != size:
+            spawn = [0] * size
         floor_ok = {name for name in FLOOR_ART}
         overlay_ok = {name for name in OVERLAY_ART}
         floors = [name if name in floor_ok else "tiles" for name in floors]
         overlays = [name if name in overlay_ok else "" for name in overlays]
         return cls(seed=0, cols=cols, rows=rows, fixed=True,
                    floors=floors, overlays=overlays,
-                   solid=[bool(v) for v in solid], frot=frot, orot=orot)
+                   solid=[bool(v) for v in solid], frot=frot, orot=orot,
+                   spawns=spawn)
 
 
 # ---------------------------------------------------------------------------
