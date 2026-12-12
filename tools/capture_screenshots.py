@@ -339,6 +339,12 @@ def main() -> None:
             set_language("en")
             app.config.language = "en"
 
+            # 13. The in-game map editor — the tool for unofficial maps.
+            from massacre_rush.ui.editor import draw_editor
+            app.screen_name = "editor"
+            capture("13-editor.png", lambda: draw_editor(app.ui, app),
+                    mouse=(430, 200))
+
             capture_credits(app)
             print(f"Wrote {len(list(OUT.glob('*.png')))} screenshots to {OUT}")
         finally:

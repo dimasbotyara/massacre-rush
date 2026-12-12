@@ -411,7 +411,14 @@ class Simulation:
 
     # -- rounds ------------------------------------------------------------
     def begin_fighting(self) -> None:
-        if self.settings.map_mode == "fixed":
+        if self.settings.map_mode == "file":
+            # a map file made in the editor (or bundled): the host streams
+            # the grid to everyone via game:map, no one else needs the file
+            from .mapstore import load_map_world
+            seed = 0
+            self.world = (load_map_world(self.settings.map_name)
+                          or World(seed=0, fixed=True))
+        elif self.settings.map_mode == "fixed":
             # the hand-built village: identical in every round, every match
             seed = 0
             self.world = World(seed=0, fixed=True)

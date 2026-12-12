@@ -1,0 +1,53 @@
+"""Map files: editor saves, world roundtrips and the bundled official maps."""
+
+from __future__ import annotations
+
+from massacre_rush import mapstore
+from massacre_rush.world import World
+
+
+def test_map_data_roundtrip() -> None:
+    world = World(seed=0, fixed=True)
+    data = world.to_map_data("моя карта")
+    restored = World.from_map_data(data)
+    assert restored is not None
+    assert restored.floors == world.floors
+    assert restored.overlays == world.overlays
+    assert restored.solid == world.solid
+    assert restored.frot == world.frot
+    assert restored.orot == world.orot
+
+
+def test_from_map_data_rejects_garbage_and_sanitises_art() -> None:
+    assert World.from_map_data({}) is None
+    assert World.from_map_data({"cols": 30, "rows": 20}) is None
+    bad = World(seed=0, fixed=True).to_map_data()
+    bad["floors"] = bad["floors"][:-1]
+    assert World.from_map_data(bad) is None
+    weird = World(seed=0, fixed=True).to_map_data()
+    weird["floors"][0] = "no_such_tile"
+    weird["overlays"][0] = "no_such_prop"
+    fixed = World.from_map_data(weird)
+    assert fixed is not None
+    assert fixed.floors[0] == "tiles"
+    assert fixed.overlays[0] == ""
+
+
+def test_save_load_and_official_village(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("MASSACRE_RUSH_CONFIG_DIR", str(tmp_path))
+    world = World(seed=0, fixed=True)
+    mapstore.save_map("Тестовая!", world.to_map_data("Тестовая!"))
+    official, mine = mapstore.list_maps()
+    assert "village" in official, "the official village ships with the game"
+    assert "Тестовая!" in mine
+    loaded = mapstore.load_map_world("Тестовая!")
+    assert loaded is not None
+    assert loaded.floors == world.floors
+    assert loaded.overlays == world.overlays
+    assert mapstore.load_map_world("village") is not None
+    assert mapstore.load_map_world("no-such-map") is None
+
+
+def test_map_slug_strips_path_characters() -> None:
+    assert mapstore.map_slug("a/b\\c:d") == "abcd"
+    assert mapstore.map_slug("...") == ""

@@ -685,6 +685,11 @@ class GameServer:
                 (not room.all_ready() or not room.both_teams_have_players()):
             await self._error(sid, "error.not_ready")
             return
+        if room.settings.map_mode == "file":
+            from ..mapstore import load_map_world
+            if load_map_world(room.settings.map_name) is None:
+                await self._error(sid, "error.map_not_found")
+                return
         seed = room.settings.resolve_match_seed()
         with self.lock:
             room.sim = Simulation(room.settings, [

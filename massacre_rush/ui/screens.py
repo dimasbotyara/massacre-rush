@@ -66,19 +66,21 @@ def draw_menu(ui: UIContext, app: Any) -> None:
          "menu.lan_hint"),
         ("menu.settings", "settings", lambda: app.set_screen("settings"), False, ""),
         ("menu.howto", "circle-help", lambda: app.set_screen("howto"), False, ""),
+        ("menu.editor", "palette", lambda: app.set_screen("editor"), False,
+         "menu.editor_hint"),
         ("menu.credits", "star", lambda: app.set_screen("credits"), False, ""),
         ("menu.quit", "x", app.quit, False, ""),
     ]
     button_w, button_h = 380, 48
     x = width // 2 - button_w // 2
-    y = 218
+    y = 212
     for key, icon, action, primary, hint_key in entries:
         rect = pygame.Rect(x, y, button_w, button_h)
         if ui.button(surface, rect, t(key), icon=icon, primary=primary,
                      size=int(18 * ui.scale),
                      hint=t(hint_key) if hint_key else ""):
             action()
-        y += 55
+        y += 52
 
     # language switch
     lang_rect = pygame.Rect(width - 190, 24, 166, 42)
@@ -404,15 +406,22 @@ def draw_training(ui: UIContext, app: Any) -> None:
     y += step
 
     ui.icon(surface, (x1 - 34, y + 6), "footprints", 26, theme.ACCENT)
-    map_modes = ["fixed", "random", "custom"]
+    map_modes = ["fixed", "random", "custom", "file"]
     map_labels = [t("setting.map_fixed"), t("setting.map_random"),
-                  t("setting.map_custom")]
+                  t("setting.map_custom"), t("setting.map_file")]
     map_index = (map_modes.index(settings.get("map_mode", "fixed"))
                  if settings.get("map_mode", "fixed") in map_modes else 0)
     new_map = ui.picker(surface, pygame.Rect(x1, y, col, 40),
                         map_labels, map_index, t("setting.map"))
     settings["map_mode"] = map_modes[new_map]
-    if settings["map_mode"] != "fixed":
+    if settings["map_mode"] == "file":
+        name_value, _ = ui.text_input(
+            surface, pygame.Rect(x2, y + 4, col, 36), "map_name",
+            str(settings.get("map_name", "")), t("setting.map_name_hint"),
+            max_length=32)
+        settings["map_name"] = name_value.strip()
+        settings["map_seed"] = ""
+    elif settings["map_mode"] != "fixed":
         warn = app.assets.text(t("setting.map_warn"), "ui", 14, theme.GOLD)
         surface.blit(warn, (x2, y - 4))
         seed_value, _ = ui.text_input(
@@ -420,8 +429,10 @@ def draw_training(ui: UIContext, app: Any) -> None:
             str(settings.get("map_seed", "")), t("setting.map_seed_hint"),
             max_length=24)
         settings["map_seed"] = seed_value.strip()
+        settings["map_name"] = ""
     else:
         settings["map_seed"] = ""
+        settings["map_name"] = ""
     y += step
 
     ui.icon(surface, (x1 - 34, y + 6), "info", 26, theme.MUTED)
@@ -730,9 +741,9 @@ def draw_lobby(ui: UIContext, app: Any) -> None:
         changed("private", private)
 
     # -- map: the hand-built village by default; random maps are optional --
-    map_modes = ["fixed", "random", "custom"]
+    map_modes = ["fixed", "random", "custom", "file"]
     map_labels = [t("setting.map_fixed"), t("setting.map_random"),
-                  t("setting.map_custom")]
+                  t("setting.map_custom"), t("setting.map_file")]
     map_index = (map_modes.index(settings.map_mode)
                  if settings.map_mode in map_modes else 0)
     new_map = ui.picker(surface, pygame.Rect(x2, y1 + 5 * step + 6, col, 36),
@@ -740,7 +751,16 @@ def draw_lobby(ui: UIContext, app: Any) -> None:
                         disabled=not is_host)
     if is_host and new_map != map_index:
         changed("map_mode", map_modes[new_map])
-    if settings.map_mode != "fixed":
+    if settings.map_mode == "file":
+        name_value, _ = ui.text_input(surface,
+                                      pygame.Rect(x2, y1 + 5 * step + 50,
+                                                  col, 36),
+                                      "map_name", str(settings.map_name),
+                                      t("setting.map_name_hint"),
+                                      max_length=32)
+        if is_host and name_value.strip() != settings.map_name:
+            changed("map_name", name_value.strip())
+    elif settings.map_mode != "fixed":
         warn = app.assets.text(t("setting.map_warn"), "ui", 14, theme.GOLD)
         surface.blit(warn, (x2, y1 + 5 * step + 48))
         seed_value, _ = ui.text_input(surface,

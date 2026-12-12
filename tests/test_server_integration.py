@@ -165,3 +165,55 @@ def test_room_settings_and_team_validation(server) -> None:
     host.join_room("ZZZZZ")  # a second, invalid join -> error event
     assert wait_for([rec], lambda: rec.latest(Ev.ROOM_ERROR) is not None)
     host.disconnect()
+
+
+def test_host_custom_file_map_streams_to_everyone(server, tmp_path,
+                                                  monkeypatch) -> None:
+    """A map created on the host's computer is playable with other players."""
+    from massacre_rush import mapstore
+    from massacre_rush.world import FLOOR_ART, World
+
+    monkeypatch.setenv("MASSACRE_RUSH_CONFIG_DIR", str(tmp_path))
+    world = World(seed=0, fixed=True)
+    world.floors = ["carpet"] * len(world.floors)  # unmistakable marker
+    mapstore.save_map("party", world.to_map_data("party"))
+
+    port, _ = server
+    url = f"http://127.0.0.1:{port}"
+    host, guest = NetClient(), NetClient()
+    host_rec, guest_rec = Recorder(host), Recorder(guest)
+    host.connect(url, name="Host")
+    guest.connect(url, name="Guest")
+    assert wait_for([host_rec, guest_rec],
+                    lambda: host.connected and guest.connected), "no connect"
+
+    settings = GameSettings(mode="1v1", rounds=1, draft_time=20,
+                            map_mode="file", map_name="party").to_dict()
+    host.create_room(settings, "File map room")
+    assert wait_for([host_rec], lambda: host_rec.latest(Ev.ROOM_STATE))
+    code = host_rec.latest(Ev.ROOM_STATE)["code"]
+
+    guest.join_room(code, name="Guest")
+    assert wait_for([host_rec, guest_rec],
+                    lambda: len((guest_rec.latest(Ev.ROOM_STATE) or {})
+                                .get("players", [])) == 2), "guest did not join"
+    host.set_ready(True)
+    guest.set_ready(True)
+    time.sleep(0.25)
+    host.start_match()
+    assert wait_for([host_rec, guest_rec],
+                    lambda: host_rec.has(Ev.GAME_DRAFT)
+                    and guest_rec.has(Ev.GAME_DRAFT)), "no draft"
+    host.pick_upgrade(host_rec.latest(Ev.GAME_DRAFT)["cards"][0]["id"])
+    guest.pick_upgrade(guest_rec.latest(Ev.GAME_DRAFT)["cards"][0]["id"])
+
+    assert wait_for([host_rec, guest_rec],
+                    lambda: host_rec.has(Ev.GAME_MAP)
+                    and guest_rec.has(Ev.GAME_MAP)), "map not streamed"
+    payload = guest_rec.latest(Ev.GAME_MAP)
+    carpet_idx = FLOOR_ART.index("carpet")
+    assert all(value // 4 == carpet_idx for value in payload["f"]), \
+        "the guest must be playing the host's custom map"
+
+    for client in (host, guest):
+        client.disconnect()

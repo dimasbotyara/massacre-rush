@@ -44,7 +44,7 @@ is camera-only. Training rooms have `settings.training = true` and
 
 In addition to the original fields (`mode`, `rounds`, `round_time`,
 `upgrade_choices`, `zone_enabled`, `zone_start`, `zone_speed`,
-`friendly_fire`, `solo_bonus`, `draft_time`, `map_seed`, `private`,
+`friendly_fire`, `solo_bonus`, `draft_time`, `map_mode`, `map_seed`, `map_name`, `private`,
 `room_name`), the wire format now carries:
 
 ```jsonc
@@ -113,7 +113,12 @@ path strips, walls and corners can be oriented per cell. The default map is a
 byte-identical every match, `seed` 0. Hosts may switch to generated maps in
 the lobby: `map_mode` is `"fixed"` (default), `"random"` (a fresh seeded map
 every round) or `"custom"` (one map per match from `map_seed` — arbitrary
-text, letters included, hashed to a 31-bit seed). Every generated map is
+text, letters included, hashed to a 31-bit seed). A fourth mode, `"file"`,
+plays a map the host built in the in-game **map editor** (`map_name` selects
+the saved file). The host's server loads the file and streams the same
+`game:map` payload to everyone, so all players play the host's custom map
+together; if the file is missing on the host, the match is refused with
+`error.map_not_found`. Every generated map is
 mirrored by 180° rotation for fairness. It is sent exactly once per round and
 baked into one pygame surface on the client; identical maps reuse the baked
 surface. Snapshots contain

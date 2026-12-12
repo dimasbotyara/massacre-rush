@@ -141,7 +141,7 @@ def _clamp(value: Any, low: float, high: float, default: float) -> float:
         return default
 
 
-MAP_MODES = ("fixed", "random", "custom")
+MAP_MODES = ("fixed", "random", "custom", "file")
 
 
 def seed_from_text(text: str) -> int:
@@ -169,8 +169,9 @@ class GameSettings:
     friendly_fire: bool = False
     solo_bonus: bool = True
     draft_time: float = DRAFT_TIME
-    map_mode: str = "fixed"            # "fixed" | "random" | "custom"
+    map_mode: str = "fixed"            # "fixed" | "random" | "custom" | "file"
     map_seed: str = ""                 # custom seed text (letters fine)
+    map_name: str = ""                 # custom map file name ("file" mode)
     private: bool = False
     room_name: str = ""
     training: bool = False             # fill empty slots with server-side bots
@@ -188,10 +189,11 @@ class GameSettings:
         """The seed driving map generation for the whole match.
 
         * ``fixed``  — 0: the hand-built village (seed ignored);
+        * ``file``   — 0: a map file loaded from disk (seed ignored);
         * ``custom`` — stable hash of the host's seed text (letters fine);
         * ``random`` — fresh random seed every match.
         """
-        if self.map_mode == "fixed":
+        if self.map_mode in ("fixed", "file"):
             return 0
         if self.map_mode == "custom" and self.map_seed.strip():
             return seed_from_text(self.map_seed.strip())
@@ -224,6 +226,7 @@ class GameSettings:
                       if str(raw.get("map_mode", "fixed")).lower() in MAP_MODES
                       else "fixed"),
             map_seed=str(raw.get("map_seed", ""))[:32],
+            map_name=str(raw.get("map_name", ""))[:48],
             private=bool(raw.get("private", False)),
             room_name=str(raw.get("room_name", ""))[:40],
             training=bool(raw.get("training", False)),
