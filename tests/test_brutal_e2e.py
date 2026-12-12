@@ -314,7 +314,6 @@ def test_training_host_auto_fills_bots(server) -> None:
     client.connect(url, name="Solo")
     assert wait_for([rec], lambda: client.connected)
     client.create_room(GameSettings(mode="1v2", training=True,
-                                    biome="frost",
                                     bot_difficulty="hard").to_dict(),
                        "Bot arena")
     assert wait_for([rec], lambda: rec.latest(Ev.ROOM_STATE))
@@ -327,7 +326,7 @@ def test_training_host_auto_fills_bots(server) -> None:
                     lambda: (rec.latest(Ev.GAME_SNAPSHOT) or {}).get("p")
                     == "fighting"), "training match never started"
     assert wait_for([rec], lambda: rec.has(Ev.GAME_MAP))
-    assert rec.latest(Ev.GAME_MAP)["b"] == "frost"
+    assert "b" not in rec.latest(Ev.GAME_MAP)
     snapshot = rec.latest(Ev.GAME_SNAPSHOT)
     assert len(snapshot["pl"]) == 3
     assert sum(1 for p in snapshot["pl"] if p.get("bt")) == 2
@@ -342,7 +341,7 @@ def test_fps_benchmark_big_map_dynamic_cache(headless_display) -> None:
     assets = AssetStore()
     renderer = Renderer(assets)
     hud = HUD(assets)
-    world = World(seed=2026, biome="ember")
+    world = World(seed=2026)
     renderer.set_map(world.to_dict())
     baked = renderer.static
     assert baked is not None

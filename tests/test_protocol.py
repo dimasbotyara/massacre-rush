@@ -48,15 +48,14 @@ def test_url_helpers() -> None:
 
 
 def test_extra_content_settings_and_wire_payloads() -> None:
-    settings = GameSettings(biome="ember", training=True,
-                            bot_difficulty="hard")
+    settings = GameSettings(training=True, bot_difficulty="hard")
     payload = settings.to_dict()
-    assert payload["biome"] == "ember"
+    assert "biome" not in payload, "biomes were removed from the settings"
     assert payload["training"] is True
     assert payload["bot_difficulty"] == "hard"
     restored = GameSettings.from_dict({
         **payload, "biome": "not-a-biome", "bot_difficulty": "impossible"})
-    assert restored.biome == "dungeon"
+    assert not hasattr(restored, "biome"), "legacy biome keys must be ignored"
     assert restored.bot_difficulty == "normal"
     assert Ev.ROOM_SPECTATE == "room:spectate"
     assert decode_snapshot({"kf": "junk"})["kf"] == []

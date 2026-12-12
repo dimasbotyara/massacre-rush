@@ -227,7 +227,6 @@ class Room:
             "phase": self.phase,
             "round": self.sim.round_no if self.sim else 0,
             "rounds": self.settings.rounds,
-            "biome": self.settings.biome,
             "training": self.settings.training,
             "spectators": len(self.spectators()),
         }

@@ -9,7 +9,6 @@ import pytest
 
 from massacre_rush import i18n
 from massacre_rush.i18n import (
-    BIOME_LABELS,
     DIFFICULTY_LABELS,
     LANGS,
     STRINGS,
@@ -53,6 +52,18 @@ def test_translation_and_formatting() -> None:
     set_language("en")
 
 
+def test_language_notification_formats_the_language_name() -> None:
+    """Regression: ``lang`` is reserved for the t() language selector, so the
+    substituted name must travel under a different placeholder."""
+    set_language("en")
+    message = t("notify.language", name="Русский")
+    assert "{" not in message and "}" not in message
+    assert message == "Language: Русский"
+    set_language("ru")
+    assert t("notify.language", name="English") == "Язык: English"
+    set_language("en")
+
+
 def test_bad_language_falls_back() -> None:
     set_language("xx")
     assert i18n.get_language() == "en"
@@ -79,7 +90,7 @@ def test_every_referenced_key_exists() -> None:
 
 
 def test_extra_content_labels_are_bilingual() -> None:
-    for table in (BIOME_LABELS, DIFFICULTY_LABELS):
+    for table in (DIFFICULTY_LABELS,):
         for name, entry in table.items():
             assert name
             assert set(entry) == set(LANGS)

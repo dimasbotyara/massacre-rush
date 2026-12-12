@@ -24,7 +24,7 @@ from .constants import (
     GameSettings,
     InputState,
 )
-from .i18n import LANGS, set_language, t
+from .i18n import LANG_NAMES, LANGS, set_language, t
 from .network import Ev, NetClient, build_url, parse_address
 from .network.discovery import LanListener
 from .network.protocol import decode_snapshot, invite_url, local_ip
@@ -61,7 +61,7 @@ class App:
         self.spectating = False
         self.spectate_index = 0
         self.training_settings: dict[str, Any] = {
-            "mode": "1v1", "rounds": 3, "biome": "dungeon",
+            "mode": "1v1", "rounds": 3,
             "bot_difficulty": "normal", "zone_enabled": True,
             "training": True,
         }
@@ -135,7 +135,10 @@ class App:
         self.config.language = "ru" if self.config.language == "en" else "en"
         set_language(self.config.language)
         self.config.save()
-        self.notification(t("notify.language", lang=self.config.language.upper()))
+        # NB: t() reserves ``lang`` for the language selector, so the value is
+        # passed as ``name`` — that is what fills the {name} placeholder.
+        self.notification(t("notify.language",
+                            name=LANG_NAMES[self.config.language]))
 
     def copy_to_clipboard(self, text: str) -> None:
         try:
@@ -616,6 +619,8 @@ class App:
             screens.draw_training(ui, app)
         elif name == "howto":
             screens.draw_howto(ui, app)
+        elif name == "credits":
+            screens.draw_credits(ui, app)
         elif name == "lobby":
             screens.draw_lobby(ui, app)
         elif name == "draft":
@@ -682,13 +687,14 @@ class App:
                       "build": {"sharp_rounds": 1}, "solo": True}
         self.room_list = [{"code": "SMOKE", "name": "Smoke room", "mode": "2v2",
                            "players": 1, "max": 4, "phase": "lobby",
-                           "biome": "frost", "training": True, "spectators": 1}]
+                           "training": True, "spectators": 1}]
         self.scoreboard_open = True
         self.spectating = False
         for draw in (lambda: screens.draw_menu(self.ui, self),
                      lambda: screens.draw_settings(self.ui, self),
                      lambda: screens.draw_training(self.ui, self),
                      lambda: screens.draw_howto(self.ui, self),
+                     lambda: screens.draw_credits(self.ui, self),
                      lambda: screens.draw_join(self.ui, self),
                      lambda: screens.draw_join(self.ui, self, lan_mode=True),
                      lambda: screens.draw_room_browser(self.ui, self),

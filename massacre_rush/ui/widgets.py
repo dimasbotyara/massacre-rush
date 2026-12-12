@@ -16,6 +16,10 @@ from ..config import AppConfig
 from ..render import theme
 from ..render.assets import AssetStore
 
+# The mouse must rest on a widget this long before its hint pops up.
+TOOLTIP_DELAY = 0.55
+TOOLTIP_WIDTH = 380
+
 
 class UIContext:
     def __init__(self, assets: AssetStore, config: AppConfig) -> None:
@@ -34,6 +38,11 @@ class UIContext:
         self.values: dict[str, str] = {}
         self.time = 0.0
         self.scale = config.ui_scale
+        self._hover_id: str | None = None
+        self._hover_rect: pygame.Rect | None = None
+        self._hover_since: float = 0.0
+        self._hover_at: tuple[int, int] = (0, 0)
+        self._tooltip: str | None = None
 
     # -- frame -------------------------------------------------------------
     def begin(self, events: Iterable[pygame.event.Event], dt: float) -> None:
@@ -46,6 +55,10 @@ class UIContext:
         self.time += dt
         self.mouse = pygame.mouse.get_pos()
         self.pressed = pygame.mouse.get_pressed()[0]
+        self._tooltip = None
+        if self._hover_rect is not None and not self._hover_rect.collidepoint(self.mouse):
+            self._hover_id = None
+            self._hover_rect = None
         for event in events:
             if event.type == pygame.MOUSEMOTION:
                 self.mouse = event.pos
@@ -79,6 +92,21 @@ class UIContext:
     def _clicked(self, rect: pygame.Rect) -> bool:
         return self.click and rect.collidepoint(self.click_pos)
 
+    def _track_hover(self, rect: pygame.Rect, widget_id: str, hint: str) -> None:
+        """Hold the mouse still on a widget to pop its hint as a tooltip."""
+        if self._hover_id != widget_id:
+            self._hover_id = widget_id
+            self._hover_rect = rect
+            self._hover_since = self.time
+            self._hover_at = self.mouse
+        if math.hypot(self.mouse[0] - self._hover_at[0],
+                      self.mouse[1] - self._hover_at[1]) > 8:
+            # wiggling the mouse resets the timer — the user is passing by
+            self._hover_since = self.time
+            self._hover_at = self.mouse
+        if self.time - self._hover_since >= TOOLTIP_DELAY:
+            self._tooltip = hint
+
     # -- primitives --------------------------------------------------------
     def label(self, surface: pygame.Surface, pos: tuple[int, int], value: str,
               size: int = 20, color: tuple[int, int, int] = theme.TEXT,
@@ -108,8 +136,10 @@ class UIContext:
                *, icon: str | None = None, primary: bool = False,
                disabled: bool = False, size: int = 20,
                fill: tuple[int, int, int] | None = None,
-               anchor: str = "center") -> bool:
+               anchor: str = "center", hint: str = "") -> bool:
         hovered = rect.collidepoint(self.mouse) and not disabled
+        if hovered and hint:
+            self._track_hover(rect, f"{rect.x},{rect.y},{label}", hint)
         base = fill or (theme.ACCENT_DARK if primary else theme.PANEL_LIGHT)
         color = theme.blend(base, (255, 255, 255), 0.14 if hovered else 0.0)
         if disabled:
@@ -302,3 +332,28 @@ class UIContext:
             self.panel(surface, rect, theme.PANEL, theme.ACCENT_DARK, radius=8)
             surface.blit(label, (rect.x + 14, rect.y + 5))
             y -= 42
+
+    def tooltip(self, surface: pygame.Surface) -> None:
+        """Draw the hover hint earned by holding the mouse still (see button)."""
+        hint, self._tooltip = self._tooltip, None
+        if not hint:
+            return
+        width, height = surface.get_size()
+        lines = self.assets.wrap(hint, "ui", int(15 * self.scale), theme.TEXT,
+                                 TOOLTIP_WIDTH)
+        text_w = max((line.get_width() for line in lines), default=0)
+        text_h = sum(line.get_height() for line in lines)
+        pad = 12
+        box = pygame.Rect(0, 0, text_w + pad * 2, text_h + pad * 2)
+        box.topleft = (self.mouse[0] + 18, self.mouse[1] + 20)
+        if box.right > width - 8:
+            box.right = min(self.mouse[0] - 18, width - 8)
+        if box.bottom > height - 8:
+            box.bottom = self.mouse[1] - 16
+        box.x = max(8, min(box.x, width - box.width - 8))
+        box.y = max(8, min(box.y, height - box.height - 8))
+        self.panel(surface, box, theme.PANEL, theme.ACCENT_DARK, radius=8)
+        y = box.y + pad
+        for line in lines:
+            surface.blit(line, (box.x + pad, y))
+            y += line.get_height()

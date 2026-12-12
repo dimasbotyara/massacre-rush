@@ -33,7 +33,6 @@ from .constants import (
     GameSettings,
     InputState,
     PlayerStats,
-    normalize_biome,
 )
 from .deadzone import DeadZone
 from .upgrades import apply_upgrade, build_offers, picks_for_round
@@ -295,6 +294,11 @@ class Simulation:
     def begin_draft(self) -> None:
         self.phase = "draft"
         self.phase_time = 0.0
+        # Round-scoped state must never leak into the next draft: the round
+        # timer, the dead zone and everyone's HP belong to the fight that just
+        # ended, not to the upgrade screen that follows it.
+        self.round_time = 0.0
+        self.zone = None
         self.round_result = None
         self.offers = {}
         self.used_cards = set()
@@ -408,7 +412,7 @@ class Simulation:
     # -- rounds ------------------------------------------------------------
     def begin_fighting(self) -> None:
         seed = (self.match_seed + self.round_no * 7919) & 0x7FFFFFFF
-        self.world = World(seed=seed, biome=normalize_biome(self.settings.biome))
+        self.world = World(seed=seed)
         self.zone = DeadZone.create(self.settings, self.world, seed)
         self.bullets.clear()
         self.mines.clear()
@@ -1106,20 +1110,26 @@ class Simulation:
     # -- snapshots ---------------------------------------------------------
     def snapshot(self) -> dict[str, Any]:
         """Compact dynamic state.  Static map data is sent separately."""
+        # Only a live fight carries combat state.  Draft / round-end / game-over
+        # snapshots report everyone at full health with no round timer and no
+        # dead zone — so nobody is told they "lost on health" while an upgrade
+        # screen is up (the real numbers live in ``res``).
+        live = self.phase == "fighting"
         return {
             "p": self.phase,
             "pt": round(self.phase_time, 2),
             "r": self.round_no,
-            "t": round(self.round_time, 2),
+            "t": round(self.round_time, 2) if live else 0.0,
             "rt": self.settings.round_time,
             "sc": list(self.scores),
             "pl": [
                 {
-                    "i": p.id, "n": p.name, "tm": p.team,
+                    "i": p.id, "n": p.name, "tm": p.team, "sl": p.slot,
                     "x": round(p.x, 1), "y": round(p.y, 1),
-                    "a": round(p.angle, 2), "h": round(max(0.0, p.hp), 1),
+                    "a": round(p.angle, 2),
+                    "h": round(max(0.0, p.hp if live else p.max_hp), 1),
                     "mh": round(p.max_hp, 1), "s": round(p.shield, 1),
-                    "al": 1 if p.alive else 0, "k": p.kills,
+                    "al": 1 if (p.alive or not live) else 0, "k": p.kills,
                     "d": p.deaths, "as": p.assists,
                     "dd": round(p.damage_dealt, 1),
                     "bt": 1 if p.is_bot else 0,
@@ -1136,7 +1146,8 @@ class Simulation:
             "m": [[m.id, round(m.x, 1), round(m.y, 1), round(m.ttl, 1)] for m in self.mines],
             "o": [[o.id, round(o.x, 1), round(o.y, 1), round(o.ttl, 1)] for o in self.orbs],
             "kf": list(self.kill_feed[-6:]),
-            "z": self.zone.snapshot(self.round_time) if self.zone else {},
+            "z": (self.zone.snapshot(self.round_time)
+                  if self.zone and live else {}),
             "res": self.round_result,
             "mw": self.match_winner,
         }

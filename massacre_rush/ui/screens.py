@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import webbrowser
 from typing import Any
 
 import pygame
 
 from ..config import config_path
 from ..constants import (
-    BIOME_ORDER,
     BOT_DIFFICULTIES,
     MAX_ROUND_TIME,
     MAX_UPGRADE_CHOICES,
@@ -18,7 +18,6 @@ from ..constants import (
     GameSettings,
 )
 from ..i18n import (
-    BIOME_LABELS,
     DIFFICULTY_LABELS,
     LANG_NAMES,
     LANGS,
@@ -58,29 +57,28 @@ def draw_menu(ui: UIContext, app: Any) -> None:
     _center(surface, tagline, width // 2, 190)
 
     entries = [
-        ("menu.quick", "gamepad-2", app.quick_host, True),
-        ("menu.training", "bug", lambda: app.set_screen("training"), False),
-        ("menu.join", "log-in", lambda: app.set_screen("join"), False),
-        ("menu.lan", "wifi", lambda: app.set_screen("lan"), False),
-        ("menu.settings", "settings", lambda: app.set_screen("settings"), False),
-        ("menu.howto", "circle-help", lambda: app.set_screen("howto"), False),
-        ("menu.quit", "x", app.quit, False),
+        ("menu.quick", "gamepad-2", app.quick_host, True, "menu.quick_hint"),
+        ("menu.training", "bug", lambda: app.set_screen("training"), False,
+         "menu.training_hint"),
+        ("menu.join", "log-in", lambda: app.set_screen("join"), False,
+         "menu.join_hint"),
+        ("menu.lan", "wifi", lambda: app.set_screen("lan"), False,
+         "menu.lan_hint"),
+        ("menu.settings", "settings", lambda: app.set_screen("settings"), False, ""),
+        ("menu.howto", "circle-help", lambda: app.set_screen("howto"), False, ""),
+        ("menu.credits", "star", lambda: app.set_screen("credits"), False, ""),
+        ("menu.quit", "x", app.quit, False, ""),
     ]
     button_w, button_h = 380, 48
     x = width // 2 - button_w // 2
-    y = 225
-    for key, icon, action, primary in entries:
+    y = 218
+    for key, icon, action, primary, hint_key in entries:
         rect = pygame.Rect(x, y, button_w, button_h)
         if ui.button(surface, rect, t(key), icon=icon, primary=primary,
-                     size=int(18 * ui.scale)):
+                     size=int(18 * ui.scale),
+                     hint=t(hint_key) if hint_key else ""):
             action()
-        hint = app.assets.text(
-            t(f"{key}_hint") if key in ("menu.quick", "menu.training",
-                                        "menu.join", "menu.lan") else "",
-            "ui", 13, theme.MUTED)
-        if hint.get_width() > 1:
-            surface.blit(hint, (x + button_w + 16, y + 15))
-        y += 58
+        y += 55
 
     # language switch
     lang_rect = pygame.Rect(width - 190, 24, 166, 42)
@@ -95,6 +93,7 @@ def draw_menu(ui: UIContext, app: Any) -> None:
         msg = app.assets.text(app.message, "ui", 18, theme.GOLD, shadow=True)
         _center(surface, msg, width // 2, height - 70)
     ui.toast(surface, app.notifications)
+    ui.tooltip(surface)
 
 
 # ---------------------------------------------------------------------------
@@ -195,9 +194,7 @@ def draw_room_browser(ui: UIContext, app: Any) -> None:
         ui.label(surface, (rect.x + 50, rect.y + 6),
                  f"{room.get('name', '?')}  [{room.get('code', '')}]",
                  18, theme.TEXT, max_width=rect.width - 390)
-        biome = localised(BIOME_LABELS.get(room.get("biome", "dungeon"),
-                                           BIOME_LABELS["dungeon"]))
-        extras = f"  •  {biome}"
+        extras = ""
         if room.get("training"):
             extras += f"  •  {t('training.short')}"
         if room.get("spectators"):
@@ -382,21 +379,6 @@ def draw_training(ui: UIContext, app: Any) -> None:
                          modes, mode_index, t("training.mode"))
     settings["mode"] = MODE_ORDER[new_mode]
 
-    ui.icon(surface, (x2 - 34, y + 6), "palette", 26, theme.GOLD)
-    biome_labels = [localised(BIOME_LABELS[name]) for name in BIOME_ORDER]
-    biome_index = BIOME_ORDER.index(settings.get("biome", "dungeon")) \
-        if settings.get("biome") in BIOME_ORDER else 0
-    new_biome = ui.picker(surface, pygame.Rect(x2, y, col, 40),
-                          biome_labels, biome_index, t("training.biome"))
-    settings["biome"] = BIOME_ORDER[new_biome]
-    y += step
-
-    ui.icon(surface, (x1 - 34, y + 8), "trophy", 24, theme.GOLD)
-    rounds = ui.slider(surface, pygame.Rect(x1, y + 20, col - 70, 18),
-                       int(settings.get("rounds", 3)), 1, 7, 1,
-                       t("training.rounds"))
-    settings["rounds"] = int(rounds)
-
     ui.icon(surface, (x2 - 34, y + 6), "gauge", 26, theme.ACCENT)
     difficulty_labels = [localised(DIFFICULTY_LABELS[name])
                          for name in BOT_DIFFICULTIES]
@@ -408,16 +390,24 @@ def draw_training(ui: UIContext, app: Any) -> None:
     settings["bot_difficulty"] = BOT_DIFFICULTIES[new_diff]
     y += step
 
-    ui.icon(surface, (x1 - 34, y + 6), "skull", 26, theme.RED)
-    zone = ui.toggle(surface, pygame.Rect(x1, y, col, 40),
+    ui.icon(surface, (x1 - 34, y + 8), "trophy", 24, theme.GOLD)
+    rounds = ui.slider(surface, pygame.Rect(x1, y + 20, col - 70, 18),
+                       int(settings.get("rounds", 3)), 1, 7, 1,
+                       t("training.rounds"))
+    settings["rounds"] = int(rounds)
+
+    ui.icon(surface, (x2 - 34, y + 6), "skull", 26, theme.RED)
+    zone = ui.toggle(surface, pygame.Rect(x2, y, col, 40),
                      bool(settings.get("zone_enabled", True)),
                      t("training.zone"))
     settings["zone_enabled"] = zone
-    ui.icon(surface, (x2 - 34, y + 6), "info", 26, theme.MUTED)
+    y += step
+
+    ui.icon(surface, (x1 - 34, y + 6), "info", 26, theme.MUTED)
     hint_y = y + 4
     for line in app.assets.wrap(t("training.hint"), "ui", 15,
-                                theme.MUTED, col - 10):
-        surface.blit(line, (x2, hint_y))
+                                theme.MUTED, 2 * col - 10):
+        surface.blit(line, (x1, hint_y))
         hint_y += line.get_height() + 4
 
     if ui.button(surface, pygame.Rect(panel.centerx - 205,
@@ -477,6 +467,77 @@ def draw_howto(ui: UIContext, app: Any) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Credits
+# ---------------------------------------------------------------------------
+CREDITS_SECTIONS: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
+    ("credits.fonts", "palette", (
+        ("credits.press2p", "https://fonts.google.com/specimen/Press+Start+2P"),
+        ("credits.dotgothic", "https://fonts.google.com/specimen/DotGothic16"),
+        ("credits.pixelify", "https://fonts.google.com/specimen/Pixelify+Sans"),
+        ("credits.rubik", "https://fonts.google.com/specimen/Rubik+Pixels"),
+        ("credits.silkscreen", "https://fonts.google.com/specimen/Silkscreen"),
+    )),
+    ("credits.assets", "sparkles", (
+        ("credits.kenney", "https://kenney.nl/assets/scribble-dungeons"),
+    )),
+    ("credits.icons", "star", (
+        ("credits.lucide", "https://lucide.dev"),
+    )),
+    ("credits.tech", "wrench", (
+        ("credits.python", "https://www.python.org"),
+        ("credits.pygame", "https://www.pygame.org"),
+        ("credits.socketio", "https://socket.io"),
+        ("credits.aiohttp", "https://docs.aiohttp.org"),
+    )),
+)
+
+
+def draw_credits(ui: UIContext, app: Any) -> None:
+    surface = app.screen
+    width, height = surface.get_size()
+    ui.background()
+    title = app.assets.text(t("credits.title"), "title",
+                            max(18, int(28 * ui.scale)), theme.ACCENT, shadow=True)
+    _center(surface, title, width // 2, 52)
+    subtitle = app.assets.text(t("credits.subtitle"), "ui",
+                               int(16 * ui.scale), theme.MUTED)
+    _center(surface, subtitle, width // 2, 94)
+    hint = app.assets.text(t("credits.open"), "ui", int(13 * ui.scale), theme.GOLD)
+    _center(surface, hint, width // 2, 122)
+
+    panel = _scaled((140, 148, 1000, 470), width, height)
+    ui.panel(surface, panel)
+    y = panel.y + 10
+    for section_key, icon, entries in CREDITS_SECTIONS:
+        ui.icon(surface, (panel.x + 28, y + 1), icon, 20, theme.ACCENT)
+        ui.label(surface, (panel.x + 58, y), t(section_key), 16, theme.ACCENT)
+        y += 26
+        for label_key, url in entries:
+            rect = pygame.Rect(panel.x + 40, y, panel.width - 80, 28)
+            hovered = rect.collidepoint(ui.mouse)
+            if hovered:
+                ui.panel(surface, rect, theme.PANEL_LIGHT, theme.ACCENT_DARK,
+                         radius=7)
+            label = app.assets.fit_text(t(label_key), rect.width - 300,
+                                        "ui", 15,
+                                        theme.blend(theme.TEXT, (255, 255, 255),
+                                                    0.2 if hovered else 0.0))
+            surface.blit(label, (rect.x + 12, rect.centery - label.get_height() // 2))
+            link = app.assets.fit_text(url, 280, "ui", 12, theme.MUTED)
+            surface.blit(link, (rect.right - link.get_width() - 12,
+                                rect.centery - link.get_height() // 2))
+            if ui.click and rect.collidepoint(ui.click_pos):
+                webbrowser.open(url)
+            y += 30
+        y += 4
+
+    if ui.button(surface, _scaled((40, 640, 200, 46), width, height),
+                 t("common.back"), icon="arrow-left"):
+        app.set_screen("menu")
+    ui.toast(surface, app.notifications)
+
+
+# ---------------------------------------------------------------------------
 # Lobby
 # ---------------------------------------------------------------------------
 def draw_lobby(ui: UIContext, app: Any) -> None:
@@ -504,9 +565,7 @@ def draw_lobby(ui: UIContext, app: Any) -> None:
     if ui.button(surface, pygame.Rect(header.right - 100, header.y + 12, 86, 40),
                  t("lobby.copy_invite"), icon="link", size=13):
         app.copy_invite()
-    biome_name = localised(BIOME_LABELS.get(settings.biome,
-                                            BIOME_LABELS["dungeon"]))
-    extra = f"  •  {biome_name}"
+    extra = ""
     if settings.training:
         extra += f"  •  {t('training.short')}"
     spectators = room.get("spectators") or []
@@ -621,16 +680,6 @@ def draw_lobby(ui: UIContext, app: Any) -> None:
                            settings.draft_time, 10, 60, 5, t("setting.draft_time"), "s")
     if is_host and int(draft_time) != int(settings.draft_time):
         changed("draft_time", int(draft_time))
-
-    biome_labels = [localised(BIOME_LABELS[name]) for name in BIOME_ORDER]
-    biome_index = BIOME_ORDER.index(settings.biome) \
-        if settings.biome in BIOME_ORDER else 0
-    new_biome = ui.picker(surface,
-                          pygame.Rect(x1, y1 + 6 * step + 18, col, 36),
-                          biome_labels, biome_index, t("setting.biome"),
-                          disabled=not is_host)
-    if is_host and new_biome != biome_index:
-        changed("biome", BIOME_ORDER[new_biome])
 
     zone_start = ui.slider(surface, pygame.Rect(x2, y1 + 16, col - 60, 16),
                            settings.zone_start, 30, 210, 15,
@@ -886,19 +935,29 @@ def draw_results(ui: UIContext, app: Any, dt: float) -> None:
                             "numbers", 26, theme.TEXT)
     _center(surface, score, width // 2, height // 2 - 66)
 
-    reason_key = "result.reason_elimination" if result.get("reason") == "elimination" \
-        else "result.reason_timeout"
-    reason = app.assets.text(t(reason_key), "ui", 19, theme.MUTED)
-    _center(surface, reason, width // 2, height // 2 - 22)
-    health = result.get("health") or [0, 0]
-    health_label = app.assets.text(
-        t("result.reason_health", a=health[0], b=health[1]), "ui", 17, theme.MUTED)
-    _center(surface, health_label, width // 2, height // 2 + 10)
+    if phase == "round_end":
+        # Round verdict: why this round ended, with the health numbers that
+        # decided it (they only ever decide the round).
+        reason_key = "result.reason_elimination" if result.get("reason") == "elimination" \
+            else "result.reason_timeout"
+        reason = app.assets.text(t(reason_key), "ui", 19, theme.MUTED)
+        _center(surface, reason, width // 2, height // 2 - 22)
+        health = result.get("health") or [0, 0]
+        health_label = app.assets.text(
+            t("result.reason_health", a=health[0], b=health[1]), "ui", 17, theme.MUTED)
+        _center(surface, health_label, width // 2, height // 2 + 10)
+    else:
+        # Match verdict: only the score and the number of rounds — health
+        # never decides the match, so it must not be shown as its reason.
+        played = int(result.get("round", snapshot.get("r", 0)) or 0)
+        rounds_label = app.assets.text(t("result.rounds_left", n=played),
+                                       "ui", 19, theme.MUTED)
+        _center(surface, rounds_label, width // 2, height // 2 - 22)
 
     if phase == "round_end":
-        countdown = app.assets.text(
-            t("result.next_round", n=max(0, int(6 - float(snapshot.get("pt", 0))))),
-            "ui", 17, theme.GOLD)
+        seconds = max(0, int(6 - float(snapshot.get("pt", 0))))
+        key = "result.final_in" if result.get("over") else "result.next_round"
+        countdown = app.assets.text(t(key, n=seconds), "ui", 17, theme.GOLD)
         _center(surface, countdown, width // 2, height // 2 + 54)
     else:
         is_host = (app.room or {}).get("host") == app.local_id

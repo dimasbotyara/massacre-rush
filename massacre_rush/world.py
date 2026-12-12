@@ -22,7 +22,6 @@ from .constants import (
     WORLD_H,
     WORLD_ROWS,
     WORLD_W,
-    normalize_biome,
 )
 
 FLOOR_ART = (
@@ -36,68 +35,23 @@ PROP_ART = (
     "table", "chair", "campfire", "coffin", "tree", "plants", "cart",
     "door_closed", "door_open",
 )
-SOLID_PROPS = frozenset(PROP_ART) - frozenset(("campfire", "plants"))
+SOLID_PROPS = frozenset(PROP_ART) - frozenset((("campfire", "plants")))
 DECOR_ART = ("trapdoor_round", "trapdoor_square", "arrow", "arrow_circle",
              "arrow_head", "doorway", "dragon")
 OVERLAY_ART = ("",) + WALL_ART + PROP_ART + DECOR_ART
 ART_INDEX = {name: index for index, name in enumerate(OVERLAY_ART)}
 
-# Four visual themes built from the *same* individual Kenney PNGs.  Only the
-# subsets of art and the tint palette change; map generation and collision stay
-# identical, so every biome remains fair and rotationally symmetric.
-BIOME_PALETTES: dict[str, dict[str, Any]] = {
-    "dungeon": {
-        "floors": FLOOR_ART[:8],
-        "accents": ("carpet", "planks", "wood", "puddle", "water"),
-        "walls": WALL_ART,
-        "props": ("crate", "crate_small", "barrel", "barrels", "chest",
-                  "table", "chair", "coffin", "cart", "door_closed"),
-        "decor": ("campfire", "plants", "trapdoor_round", "trapdoor_square"),
-        "bg": (22, 26, 40),
-        "floor_tint": (58, 68, 94),
-        "wall_tint": (128, 141, 178),
-        "prop_tint": (188, 143, 96),
-        "decor_tint": (110, 126, 160),
-    },
-    "meadow": {
-        "floors": ("grass", "path", "tile", "tiles", "planks", "wood", "puddle", "water"),
-        "accents": ("grass", "path", "puddle", "water", "carpet"),
-        "walls": ("wall", "wall_half", "wall_damaged"),
-        "props": ("tree", "crate", "crate_small", "barrel", "cart", "door_closed"),
-        "decor": ("plants", "campfire", "trapdoor_square"),
-        "bg": (18, 34, 28),
-        "floor_tint": (92, 132, 86),
-        "wall_tint": (132, 156, 118),
-        "prop_tint": (150, 190, 104),
-        "decor_tint": (120, 190, 130),
-    },
-    "frost": {
-        "floors": ("tile", "tiles", "tiles_center", "tiles_cracked", "water",
-                   "puddle", "path", "planks"),
-        "accents": ("water", "puddle", "tiles_cracked", "carpet", "path"),
-        "walls": ("wall", "wall_edge", "wall_half", "wall_damaged"),
-        "props": ("crate", "crate_small", "barrel", "barrels", "chest", "coffin"),
-        "decor": ("campfire", "plants", "trapdoor_round"),
-        "bg": (18, 30, 46),
-        "floor_tint": (126, 166, 202),
-        "wall_tint": (170, 208, 236),
-        "prop_tint": (138, 190, 224),
-        "decor_tint": (150, 220, 244),
-    },
-    "ember": {
-        "floors": ("tiles_cracked", "tiles_decorative", "path", "wood", "planks",
-                   "carpet", "water", "puddle"),
-        "accents": ("tiles_cracked", "path", "puddle", "water", "wood"),
-        "walls": ("wall", "wall_damaged", "wall_demolished", "wall_half"),
-        "props": ("barrel", "barrels", "barrels_stacked", "crate", "crate_small",
-                  "cart", "coffin"),
-        "decor": ("campfire", "dragon", "trapdoor_round"),
-        "bg": (38, 20, 22),
-        "floor_tint": (128, 78, 68),
-        "wall_tint": (188, 112, 92),
-        "prop_tint": (220, 142, 88),
-        "decor_tint": (238, 154, 92),
-    },
+# One arena style — the scribble-dungeon look of ``Sample.png``: white paper,
+# hand-drawn black outlines, sparse colour.  Art comes straight from the
+# individual PNGs of ``assets/kenney_scribble-dungeons/PNG/Default (64px)`` and
+# is never tinted or recoloured.
+ARENA_ART: dict[str, tuple[str, ...]] = {
+    "floors": FLOOR_ART[:8],
+    "accents": ("carpet", "planks", "wood", "puddle", "water"),
+    "walls": WALL_ART,
+    "props": ("crate", "crate_small", "barrel", "barrels", "chest",
+              "table", "chair", "coffin", "cart", "door_closed"),
+    "decor": ("campfire", "plants", "trapdoor_round", "trapdoor_square"),
 }
 
 
@@ -108,16 +62,14 @@ class World:
     seed: int
     cols: int = WORLD_COLS
     rows: int = WORLD_ROWS
-    biome: str = "dungeon"
     floors: list[str] | None = None
     overlays: list[str] | None = None
     solid: list[bool] | None = None
 
     def __post_init__(self) -> None:
-        self.biome = normalize_biome(self.biome)
         if self.floors is None or self.overlays is None or self.solid is None:
             self.floors, self.overlays, self.solid = generate_grid(
-                self.seed, self.cols, self.rows, self.biome)
+                self.seed, self.cols, self.rows)
 
     # -- indexing ----------------------------------------------------------
     def index(self, cx: int, cy: int) -> int:
@@ -258,7 +210,6 @@ class World:
             "seed": self.seed,
             "cols": self.cols,
             "rows": self.rows,
-            "b": self.biome,
             # compact, sent exactly once per round
             "f": [floor_index.get(name, 0) for name in self.floors],
             "o": [ART_INDEX.get(name, 0) for name in self.overlays],
@@ -269,7 +220,6 @@ class World:
     def from_dict(cls, raw: dict[str, Any]) -> "World":
         cols = int(raw.get("cols", WORLD_COLS))
         rows = int(raw.get("rows", WORLD_ROWS))
-        biome = normalize_biome(raw.get("b", "dungeon"))
         floors = [FLOOR_ART[i] if 0 <= i < len(FLOOR_ART) else "tile"
                   for i in raw.get("f", [])]
         overlays = [OVERLAY_ART[i] if 0 <= i < len(OVERLAY_ART) else ""
@@ -277,22 +227,20 @@ class World:
         solid = [bool(v) for v in raw.get("s", [])]
         size = cols * rows
         if len(floors) != size or len(overlays) != size or len(solid) != size:
-            return cls(seed=int(raw.get("seed", 0)), biome=biome)
+            return cls(seed=int(raw.get("seed", 0)))
         return cls(seed=int(raw.get("seed", 0)), cols=cols, rows=rows,
-                   biome=biome, floors=floors, overlays=overlays, solid=solid)
+                   floors=floors, overlays=overlays, solid=solid)
 
-    def cache_key(self) -> tuple[int, int, int, str]:
-        return self.seed, self.cols, self.rows, self.biome
+    def cache_key(self) -> tuple[int, int, int]:
+        return self.seed, self.cols, self.rows
 
 
 def generate_grid(seed: int, cols: int = WORLD_COLS,
-                  rows: int = WORLD_ROWS,
-                  biome: str = "dungeon") -> tuple[list[str], list[str], list[bool]]:
+                  rows: int = WORLD_ROWS) -> tuple[list[str], list[str], list[bool]]:
     """Build a connected, rotationally symmetric arena from individual tiles."""
     rng = random.Random(seed)
-    palette = BIOME_PALETTES[normalize_biome(biome)]
     size = cols * rows
-    floors = [rng.choice(palette["floors"]) for _ in range(size)]
+    floors = [rng.choice(ARENA_ART["floors"]) for _ in range(size)]
     overlays = [""] * size
     solid = [False] * size
 
@@ -325,7 +273,7 @@ def generate_grid(seed: int, cols: int = WORLD_COLS,
         length = rng.randint(1, 4)
         horizontal = rng.random() < 0.5
         wallish = rng.random() < 0.55
-        art = rng.choice(palette["walls"] if wallish else palette["props"])
+        art = rng.choice(ARENA_ART["walls"] if wallish else ARENA_ART["props"])
         for step in range(length):
             cx = ox + (step if horizontal else 0)
             cy = oy + (0 if horizontal else step)
@@ -337,7 +285,7 @@ def generate_grid(seed: int, cols: int = WORLD_COLS,
     # 3. A few purely decorative (non-solid) props, mirrored in pairs.
     for _ in range(16):
         cx, cy = rng.randint(2, cols - 3), rng.randint(2, rows - 3)
-        decor = rng.choice(palette["decor"])
+        decor = rng.choice(ARENA_ART["decor"])
         for px, py in ((cx, cy), mirrored(cx, cy)):
             i = idx(px, py)
             if not solid[i] and overlays[i] == "":
@@ -368,7 +316,7 @@ def generate_grid(seed: int, cols: int = WORLD_COLS,
         for cx in range(1, cols - 1):
             i = idx(cx, cy)
             if overlays[i] == "" and rng.random() < 0.22:
-                floors[i] = rng.choice(palette["accents"])
+                floors[i] = rng.choice(ARENA_ART["accents"])
     return floors, overlays, solid
 
 

@@ -21,12 +21,6 @@ def S(en: str, ru: str) -> dict[str, str]:
 
 # Extra content labels are kept as explicit bilingual pairs (rather than
 # dynamic t() keys) so the static localisation test can reason about them.
-BIOME_LABELS = {
-    "dungeon": S("Dungeon", "Подземелье"),
-    "meadow": S("Meadow", "Луг"),
-    "frost": S("Frost", "Мороз"),
-    "ember": S("Ember", "Жар"),
-}
 DIFFICULTY_LABELS = {
     "easy": S("Easy", "Легко"),
     "normal": S("Normal", "Нормально"),
@@ -162,16 +156,15 @@ STRINGS: dict[str, dict[str, str]] = {
     "setting.draft_time": S("Draft timer", "Таймер выбора"),
     "setting.map_seed": S("Map seed (0 = random)", "Сид карты (0 = случайный)"),
     "setting.private": S("Private room", "Приватная комната"),
-    "setting.biome": S("Arena biome", "Биом арены"),
     "setting.random": S("random", "случайно"),
 
     # -- training / spectating ---------------------------------------------
     "training.title": S("TRAINING", "ТРЕНИРОВКА"),
-    "training.subtitle": S("Practice against bots on any biome", "Практика против ботов на любом биоме"),
+    "training.subtitle": S("Practice against server-side bots",
+                           "Практика против серверных ботов"),
     "training.short": S("BOTS", "БОТЫ"),
     "training.mode": S("Mode", "Режим"),
     "training.rounds": S("Rounds", "Раунды"),
-    "training.biome": S("Arena biome", "Биом арены"),
     "training.difficulty": S("Bot difficulty", "Сложность ботов"),
     "training.zone": S("Dead zone", "Мёртвая зона"),
     "training.start": S("START TRAINING", "НАЧАТЬ ТРЕНИРОВКУ"),
@@ -238,10 +231,12 @@ STRINGS: dict[str, dict[str, str]] = {
     "result.match_winner": S("{team} WINS THE MATCH!", "{team} ПОБЕЖДАЕТ В МАТЧЕ!"),
     "result.match_draw": S("MATCH DRAW", "НИЧЬЯ В МАТЧЕ"),
     "result.next_round": S("Next round in {n}s", "Следующий раунд через {n}с"),
+    "result.final_in": S("Final results in {n}s", "Итоги матча через {n}с"),
     "result.rematch": S("REMATCH", "РЕВАНШ"),
     "result.back_to_lobby": S("BACK TO LOBBY", "В ЛОББИ"),
     "result.reason_elimination": S("Enemy team eliminated", "Команда противника уничтожена"),
-    "result.reason_timeout": S("Time limit — decided by health", "Лимит времени — решило здоровье"),
+    "result.reason_timeout": S("Round time limit — decided by health",
+                               "Лимит раунда — решило здоровье"),
     "result.reason_health": S("Team average HP: {a} vs {b}", "Среднее ХП команд: {a} vs {b}"),
     "result.score": S("SCORE  {a} : {b}", "СЧЁТ  {a} : {b}"),
     "result.rounds_left": S("{n} round(s) played", "Сыграно раундов: {n}"),
@@ -273,8 +268,8 @@ STRINGS: dict[str, dict[str, str]] = {
                     "Играешь соло против двоих? Каждый второй раунд ты получаешь дополнительный выбор."),
     "howto.zone": S("If a round drags on, a deadly circle appears at 1:45, touches the walls at 2:00 and floods the arena by 3:50.",
                     "Если раунд затянется, в 1:45 появится мёртвая зона, в 2:00 коснётся стен, а к 3:50 зальёт всю арену."),
-    "howto.zone_damage": S("It deals 2 → 5 → 10 → 25 HP/s. At 5:00 the team with the higher average HP wins.",
-                           "Она наносит 2 → 5 → 10 → 25 HP/с. На 5:00 побеждает команда с большим средним ХП."),
+    "howto.zone_damage": S("It deals 2 → 5 → 10 → 25 HP/s. At 5:00 of the round the team with the higher average HP wins that round — health never decides the whole match.",
+                           "Она наносит 2 → 5 → 10 → 25 HP/с. На 5:00 раунда команда с большим средним ХП выигрывает этот раунд — здоровье решает только раунд, а не весь матч."),
     "howto.controls": S("CONTROLS", "УПРАВЛЕНИЕ"),
     "howto.move": S("Move", "Движение"),
     "howto.aim": S("Aim", "Прицел"),
@@ -316,7 +311,29 @@ STRINGS: dict[str, dict[str, str]] = {
     "notify.room_created": S("Room {code} created", "Комната {code} создана"),
     "notify.round_started": S("Round {n} — fight!", "Раунд {n} — погнали!"),
     "notify.spectating": S("{name} is watching", "{name} наблюдает"),
-    "notify.language": S("Language: {lang}", "Язык: {lang}"),
+    "notify.language": S("Language: {name}", "Язык: {name}"),
+
+    # -- credits -------------------------------------------------------------
+    "menu.credits": S("CREDITS", "ТИТРЫ"),
+    "credits.title": S("CREDITS", "ТИТРЫ"),
+    "credits.subtitle": S("Made with free fonts, open art and open source",
+                          "Сделано со свободными шрифтами, открытым артом и открытым кодом"),
+    "credits.fonts": S("FONTS", "ШРИФТЫ"),
+    "credits.assets": S("GAME ART", "АРТ ИГРЫ"),
+    "credits.icons": S("ICONS", "ИКОНКИ"),
+    "credits.tech": S("TECHNOLOGIES", "ТЕХНОЛОГИИ"),
+    "credits.open": S("click a line to open the link", "нажмите на строку, чтобы открыть ссылку"),
+    "credits.press2p": S("Press Start 2P — title & Cyrillic UI (OFL)", "Press Start 2P — заголовки и кириллица (OFL)"),
+    "credits.dotgothic": S("Dot Gothic 16 — legacy UI font (OFL)", "Dot Gothic 16 — старый UI-шрифт (OFL)"),
+    "credits.pixelify": S("Pixelify Sans — Latin UI font (OFL)", "Pixelify Sans — латинский UI-шрифт (OFL)"),
+    "credits.rubik": S("Rubik Pixels — decorative font (OFL)", "Rubik Pixels — декоративный шрифт (OFL)"),
+    "credits.silkscreen": S("Silkscreen — numbers (OFL)", "Silkscreen — цифры (OFL)"),
+    "credits.kenney": S("Kenney — Scribble Dungeons (CC0)", "Kenney — Scribble Dungeons (CC0)"),
+    "credits.lucide": S("Lucide — UI icons (ISC)", "Lucide — иконки интерфейса (ISC)"),
+    "credits.python": S("Python — the language", "Python — язык"),
+    "credits.pygame": S("pygame — rendering & input", "pygame — графика и ввод"),
+    "credits.socketio": S("Socket.IO — realtime networking", "Socket.IO — сеть в реальном времени"),
+    "credits.aiohttp": S("aiohttp — game server", "aiohttp — игровой сервер"),
 }
 
 _current_language = "en"

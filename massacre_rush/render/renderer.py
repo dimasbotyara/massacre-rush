@@ -18,15 +18,15 @@ from typing import Any, Iterable
 import pygame
 
 from ..constants import PLAYER_RADIUS, TILE_SIZE, WORLD_H, WORLD_W
-from ..world import BIOME_PALETTES, PROP_ART, World
+from ..world import PROP_ART, World
 from . import theme
 from .assets import AssetStore
 from .theme import CATEGORY_COLORS, TEAM_COLORS
 
-FLOOR_TINT = (58, 68, 94)
-WALL_TINT = (128, 141, 178)
-PROP_TINT = (188, 143, 96)
-DECOR_TINT = (110, 126, 160)
+# The arena copies Sample.png: white paper, hand-drawn black outlines, no
+# recolouring of the pack art at all.
+PAPER = (255, 255, 255)
+INK = (24, 26, 34)
 PROP_NAMES = set(PROP_ART)
 
 
@@ -57,7 +57,7 @@ class Renderer:
     def __init__(self, assets: AssetStore) -> None:
         self.assets = assets
         self.static: pygame.Surface | None = None
-        self.static_key: tuple[int, int, int, int, int] | None = None
+        self.static_key: tuple[int, int, int, int] | None = None
         self.world: World | None = None
         self.camera: tuple[float, float] = (0.0, 0.0)
         # Spectators follow an arbitrary alive player instead of local_id.
@@ -77,8 +77,7 @@ class Renderer:
             return
         world = World.from_dict(data)
         key = (int(data.get("seed", 0)), world.cols, world.rows,
-               hash(tuple(data.get("o", []))) & 0xFFFF,
-               hash(world.biome) & 0xFFFF)
+               hash(tuple(data.get("o", []))) & 0xFFFF)
         if self.static_key == key and self.static is not None:
             return
         self.world = world
@@ -87,30 +86,20 @@ class Renderer:
 
     def _bake_static(self, world: World) -> pygame.Surface:
         width, height = world.cols * TILE_SIZE, world.rows * TILE_SIZE
-        palette = BIOME_PALETTES[world.biome]
         surface = pygame.Surface((width, height))
-        surface.fill(palette["bg"])
-        cached: dict[tuple[str, tuple[int, int, int]], pygame.Surface] = {}
-        floor_tint = palette["floor_tint"]
+        surface.fill(PAPER)
+        cached: dict[str, pygame.Surface] = {}
         for cx, cy, floor, overlay, solid in world.cells():
             pos = (cx * TILE_SIZE, cy * TILE_SIZE)
-            key = (floor, floor_tint)
-            if key not in cached:
-                cached[key] = self.assets.tint(self.assets.tile(floor, TILE_SIZE), floor_tint)
-            surface.blit(cached[key], pos)
+            if floor not in cached:
+                cached[floor] = self.assets.tile(floor, TILE_SIZE)
+            surface.blit(cached[floor], pos)
             if overlay:
-                tint = palette["wall_tint"] if overlay.startswith("wall") or overlay.startswith("inner") \
-                    else palette["prop_tint"] if overlay in PROP_NAMES else palette["decor_tint"]
-                key = (overlay, tint)
-                if key not in cached:
-                    cached[key] = self.assets.tint(self.assets.image("tiles", overlay, TILE_SIZE), tint)
-                surface.blit(cached[key], pos)
-                if solid:
-                    pygame.draw.rect(surface, (10, 13, 22),
-                                     pygame.Rect(pos[0], pos[1] + TILE_SIZE - 5, TILE_SIZE, 5),
-                                     1)
-        # arena frame
-        pygame.draw.rect(surface, (90, 108, 150), surface.get_rect(), 3)
+                if overlay not in cached:
+                    cached[overlay] = self.assets.image("tiles", overlay, TILE_SIZE)
+                surface.blit(cached[overlay], pos)
+        # hand-drawn arena frame
+        pygame.draw.rect(surface, INK, surface.get_rect(), 3)
         return surface
 
     # -- camera ------------------------------------------------------------
@@ -215,11 +204,11 @@ class Renderer:
              show_numbers: bool = True) -> None:
         width, height = surface.get_size()
         cam_x, cam_y = self.compute_camera(snapshot, local_id, (width, height))
-        surface.fill(theme.BG)
+        surface.fill(PAPER)
         if self.static is not None:
             surface.blit(self.static, (-int(cam_x), -int(cam_y)))
         else:
-            pygame.draw.rect(surface, (24, 28, 44),
+            pygame.draw.rect(surface, PAPER,
                              pygame.Rect(-cam_x, -cam_y, WORLD_W, WORLD_H))
 
         zone = snapshot.get("z") or {}
@@ -311,7 +300,7 @@ class Renderer:
             color = theme.GOLD if crit else \
                 (185, 135, 245) if kind in ("drone", "echo", "split") else \
                 TEAM_COLORS[int(bullet[5]) % 2]
-            pygame.draw.circle(surface, theme.blend(theme.BG, color, 0.35),
+            pygame.draw.circle(surface, theme.blend(PAPER, color, 0.35),
                                (int(x), int(y)), int(radius * 2.4))
             pygame.draw.circle(surface, color, (int(x), int(y)), int(radius))
 
@@ -322,43 +311,54 @@ class Renderer:
             x = float(player.get("x", 0)) - cam_x
             y = float(player.get("y", 0)) - cam_y
             team = int(player.get("tm", 0))
+            slot = int(player.get("sl", index))
             alive = bool(player.get("al", 1))
             pid = str(player.get("i", ""))
             hp = float(player.get("h", 0))
             max_hp = max(1.0, float(player.get("mh", 100)))
-            sprite = self.assets.character(index, 46)
+            # Characters are the four untinted tokens from the art pack:
+            # team A -> green/yellow, team B -> red/purple (like Sample.png).
+            art_index = (team % 2) * 2 + (slot % 2)
+            sprite = self.assets.character(art_index, 46)
             if alive:
                 if "aura" in player.get("f", []):
                     pygame.draw.circle(surface, (*CATEGORY_COLORS["elemental"], 45),
                                        (int(x), int(y)), 95, 2)
-                pygame.draw.circle(surface, TEAM_COLORS[team % 2],
+                ring = theme.blend(INK, TEAM_COLORS[team % 2], 0.55)
+                pygame.draw.circle(surface, ring,
                                    (int(x), int(y)), PLAYER_RADIUS + 6, 3)
                 if pid == local_id:
-                    pygame.draw.circle(surface, (255, 255, 255),
+                    pygame.draw.circle(surface, INK,
                                        (int(x), int(y)), PLAYER_RADIUS + 10, 2)
                 if pid == self.follow_id:
-                    pygame.draw.circle(surface, theme.ACCENT,
+                    pygame.draw.circle(surface, theme.ACCENT_DARK,
                                        (int(x), int(y)), PLAYER_RADIUS + 14, 2)
                 surface.blit(sprite, (int(x - 23), int(y - 23)))
                 angle = float(player.get("a", 0))
-                tip = (x + math.cos(angle) * 30, y + math.sin(angle) * 30)
-                pygame.draw.line(surface, (255, 255, 255),
-                                 (int(x + math.cos(angle) * 14),
-                                  int(y + math.sin(angle) * 14)),
-                                 (int(tip[0]), int(tip[1])), 3)
+                # hand + weapon held towards the aim direction (Sample.png)
+                hand = self.assets.hand(art_index, 18)
+                hx = x + math.cos(angle) * 17
+                hy = y + math.sin(angle) * 17
+                surface.blit(hand, (int(hx - 9), int(hy - 9)))
+                weapon = self.assets.weapon(art_index, 38)
+                weapon = pygame.transform.rotate(weapon, -math.degrees(angle) - 90)
+                surface.blit(weapon,
+                             (int(hx - weapon.get_width() / 2),
+                              int(hy - weapon.get_height() / 2)))
             else:
-                pygame.draw.circle(surface, (70, 74, 92), (int(x), int(y)),
+                pygame.draw.circle(surface, (120, 124, 142), (int(x), int(y)),
                                    PLAYER_RADIUS, 2)
                 cross = self.assets.text("x", "numbers", 18, (120, 125, 150))
                 surface.blit(cross, (int(x - cross.get_width() / 2),
                                      int(y - cross.get_height() / 2)))
             # name + health
             name = self.assets.text(str(player.get("n", "?"))[:16], "ui", 16,
-                                    (235, 238, 255), shadow=True)
+                                    (32, 35, 48))
             surface.blit(name, (int(x - name.get_width() / 2), int(y - 48)))
             bar_rect = pygame.Rect(int(x - 24), int(y - 30), 48, 6)
             theme.bar(surface, bar_rect, hp / max_hp,
-                      TEAM_COLORS[team % 2] if hp / max_hp > 0.3 else theme.RED)
+                      theme.blend(INK, TEAM_COLORS[team % 2], 0.6)
+                      if hp / max_hp > 0.3 else theme.RED)
             shield = float(player.get("s", 0))
             if shield > 0:
                 theme.bar(surface, pygame.Rect(bar_rect.x, bar_rect.y - 7,
@@ -384,14 +384,14 @@ class Renderer:
         if show_numbers:
             for text in self.texts:
                 alpha = max(0.0, min(1.0, text.life * 2))
-                color = theme.blend(theme.BG, text.color, alpha)
+                color = theme.blend(PAPER, text.color, alpha)
                 label = self.assets.text(text.text, "numbers", 16, color, shadow=True)
                 surface.blit(label, (int(text.x - cam_x - label.get_width() / 2),
                                      int(text.y - cam_y)))
 
     def _draw_crosshair(self, surface: pygame.Surface, mouse: tuple[int, int],
                         index: int) -> None:
-        sprite = self.assets.crosshair(index, 34, (255, 240, 180))
+        sprite = self.assets.crosshair(index, 34, INK)
         surface.blit(sprite, (mouse[0] - sprite.get_width() // 2,
                               mouse[1] - sprite.get_height() // 2))
 

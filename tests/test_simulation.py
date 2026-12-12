@@ -218,3 +218,54 @@ def test_catalog_cards_can_all_be_applied() -> None:
     player.stats.clamp()
     assert player.max_hp > 0
     assert player.stats.fire_rate > 0
+
+
+def test_draft_and_result_snapshots_never_leak_round_state() -> None:
+    """Regression: before a round starts nobody may see the previous round's
+    timer, dead zone or 0 HP team (the "lost by health while drafting" bug)."""
+    sim = make_sim(MEMBERS_1V2)
+    finish_draft(sim)
+    for player in sim.players.values():
+        player.hp = 0.0
+        player.alive = False
+    sim.step(DT)                                    # elimination -> round_end
+    assert sim.phase == "round_end"
+    snap = sim.snapshot()
+    assert snap["t"] == 0.0
+    assert snap["z"] == {}
+    for entry in snap["pl"]:
+        assert entry["al"] == 1 and entry["h"] == entry["mh"]
+    sim.phase_time = 10.0
+    sim.step(DT)                                    # round break -> draft
+    assert sim.phase == "draft"
+    assert sim.round_time == 0.0 and sim.zone is None
+    snap = sim.snapshot()
+    assert snap["t"] == 0.0 and snap["z"] == {}
+    for entry in snap["pl"]:
+        assert entry["al"] == 1 and entry["h"] == entry["mh"]
+
+
+def test_health_decider_awards_only_the_round_not_the_match() -> None:
+    sim = make_sim(MEMBERS_1V2, rounds=5, zone_enabled=False)
+    finish_draft(sim)
+    _zero_regen(sim)
+    sim.players["solo"].hp = 10.0
+    sim.players["d1"].hp = 90.0
+    sim.players["d2"].hp = 90.0
+    sim.round_time = sim.settings.round_time - DT / 2
+    sim.step(DT)
+    assert sim.phase == "round_end"
+    assert sim.scores == [0, 1], "health may only score the round"
+    assert sim.round_result["reason"] == "timeout"
+    assert sim.round_result["over"] is False
+    assert sim.match_winner is None
+
+
+def test_match_never_ends_while_players_are_drafting() -> None:
+    sim = make_sim(MEMBERS_1V2, rounds=3, draft_time=30.0)
+    for _ in range(500):
+        sim.step(0.1)
+    # the draft timer auto-picked and started the round; the match is intact
+    assert sim.phase == "fighting"
+    assert sim.match_winner is None
+    assert sim.scores == [0, 0]
