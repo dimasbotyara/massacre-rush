@@ -16,7 +16,7 @@ from typing import Any
 
 import pygame
 
-from ..mapstore import list_maps, load_map_data, save_map
+from ..mapstore import list_maps, load_map_data, save_map, user_maps_dir
 from ..render import theme
 from ..world import FLOOR_ART, OVERLAY_ART, TILE_SIZE, World, _connected
 from .widgets import UIContext
@@ -229,7 +229,7 @@ def draw_editor(ui: UIContext, app: Any) -> None:
                                       sx(36)),
                  t("editor.save"), icon="check", primary=True, size=14):
         save_map(state.name, state.to_world().to_map_data(state.name))
-        state.message = t("editor.saved")
+        state.message = t("editor.saved_to", path=str(user_maps_dir()))
     if ui.button(surface, pygame.Rect(bx + sx(222), bar.y + sx(8), sx(110),
                                       sx(36)),
                  t("editor.load"), icon="package", size=14):
@@ -430,7 +430,6 @@ def draw_editor(ui: UIContext, app: Any) -> None:
                 state.message = t("editor.loaded")
             del_rect = pygame.Rect(box.right - sx(104), y, sx(34), sx(34))
             if ui.button(surface, del_rect, "x", size=14):
-                from ..mapstore import user_maps_dir
                 path = user_maps_dir() / f"{map_name}.json"
                 try:
                     path.unlink()
@@ -443,6 +442,10 @@ def draw_editor(ui: UIContext, app: Any) -> None:
         if not mine:
             ui.label(surface, (box.x + sx(20), y), t("editor.no_maps"), 14,
                      theme.MUTED)
+        hint = app.assets.fit_text(
+            t("editor.maps_folder", path=str(user_maps_dir())),
+            box.width - sx(40), "ui", 13, theme.MUTED)
+        surface.blit(hint, (box.x + sx(20), box.bottom - sx(88)))
         if ui.button(surface, pygame.Rect(box.centerx - sx(80),
                                           box.bottom - sx(54), sx(160),
                                           sx(38)),
@@ -453,8 +456,8 @@ def draw_editor(ui: UIContext, app: Any) -> None:
     warnings = _warnings(state)
     status_x = sx(316)
     if state.message:
-        msg = app.assets.text(state.message, "ui", int(15 * ui.scale),
-                              theme.GOLD)
+        msg = app.assets.fit_text(state.message, width - status_x - sx(16),
+                                  "ui", int(15 * ui.scale), theme.GOLD)
         surface.blit(msg, (status_x, height - sx(30)))
         status_x += msg.get_width() + sx(16)
     for warning in warnings:
