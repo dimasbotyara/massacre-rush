@@ -73,6 +73,10 @@ def test_settings_validation_and_updates() -> None:
     custom = GameSettings(map_mode="custom", map_seed="лесная тропа")
     assert custom.resolve_match_seed() == seed_from_text("лесная тропа")
     assert GameSettings.from_dict({"map_mode": "bogus"}).map_mode == "fixed"
+    assert GameSettings.from_dict({"map_mode": "file"}).map_mode == "file"
+    custom_map = GameSettings(map_mode="file", map_name="моя карта")
+    assert custom_map.map_name == "моя карта"
+    assert custom_map.resolve_match_seed() == 0
 
     updated = settings.sanitized_update({
         "rounds": 999, "mode": "bogus", "upgrade_choices": 1,

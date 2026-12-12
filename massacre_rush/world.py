@@ -257,6 +257,50 @@ class World:
     def cache_key(self) -> tuple[int, int, int]:
         return self.seed, self.cols, self.rows
 
+    # -- map files (the editor's save format) ------------------------------
+    def to_map_data(self, name: str = "") -> dict[str, Any]:
+        """Readable JSON-ready map description (art names, not indices)."""
+        return {
+            "format": 1,
+            "name": name,
+            "cols": self.cols,
+            "rows": self.rows,
+            "floors": list(self.floors),
+            "overlays": list(self.overlays),
+            "solid": [1 if flag else 0 for flag in self.solid],
+            "frot": list(self.frot),
+            "orot": list(self.orot),
+        }
+
+    @classmethod
+    def from_map_data(cls, data: dict[str, Any]) -> "World" | None:
+        """Build a fixed world from map-file data; ``None`` when invalid."""
+        try:
+            cols = int(data.get("cols", 0))
+            rows = int(data.get("rows", 0))
+            floors = list(data.get("floors", []))
+            overlays = list(data.get("overlays", []))
+            solid = list(data.get("solid", []))
+            frot = [int(v) & 3 for v in data.get("frot", [])]
+            orot = [int(v) & 3 for v in data.get("orot", [])]
+        except (TypeError, ValueError):
+            return None
+        size = cols * rows
+        if cols < 5 or rows < 5 or len(floors) != size \
+                or len(overlays) != size or len(solid) != size:
+            return None
+        if len(frot) != size:
+            frot = [0] * size
+        if len(orot) != size:
+            orot = [0] * size
+        floor_ok = {name for name in FLOOR_ART}
+        overlay_ok = {name for name in OVERLAY_ART}
+        floors = [name if name in floor_ok else "tiles" for name in floors]
+        overlays = [name if name in overlay_ok else "" for name in overlays]
+        return cls(seed=0, cols=cols, rows=rows, fixed=True,
+                   floors=floors, overlays=overlays,
+                   solid=[bool(v) for v in solid], frot=frot, orot=orot)
+
 
 # ---------------------------------------------------------------------------
 # Grid generation: a symmetric hand-designed village.

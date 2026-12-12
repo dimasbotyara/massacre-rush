@@ -291,3 +291,48 @@ def test_match_never_ends_while_players_are_drafting() -> None:
     assert sim.phase == "fighting"
     assert sim.match_winner is None
     assert sim.scores == [0, 0]
+
+
+def test_village_is_the_default_fixed_map() -> None:
+    sim = make_sim(rounds=1)
+    finish_draft(sim)
+    floors = sim.world.floors
+    assert any(name == "grass" for name in floors), "grass field must exist"
+    assert any(name == "floor_path" for name in floors), "streets must exist"
+    assert any(name == "wood" for name in floors), "house floors must exist"
+    assert any(name == "carpet" for name in floors), "house carpets must exist"
+    assert any(name == "bridge" for name in sim.world.overlays), "the bridge"
+    assert any(name == "" for name in sim.world.overlays), "walls missing"
+    assert sum(1 for s in sim.world.solid if s) > 100, "solid props missing"
+    assert len(sim.world.spawn_points(TEAM_A, 4)) == 4
+    assert len(sim.world.spawn_points(TEAM_B, 4)) == 4
+
+
+def test_same_seed_builds_the_same_world() -> None:
+    from massacre_rush.world import World
+
+    a = World(seed=123, fixed=False)
+    b = World(seed=123, fixed=False)
+    assert a.floors == b.floors
+    assert a.overlays == b.overlays
+    assert a.solid == b.solid
+    c = World(seed=124, fixed=False)
+    assert c.floors != a.floors or c.overlays != a.overlays
+
+
+def test_file_map_is_played(tmp_path, monkeypatch) -> None:
+    from massacre_rush import mapstore
+    from massacre_rush.world import World
+
+    monkeypatch.setenv("MASSACRE_RUSH_CONFIG_DIR", str(tmp_path))
+    world = World(seed=0, fixed=True)
+    mapstore.save_map("sim map", world.to_map_data("sim map"))
+    sim = make_sim(rounds=1, map_mode="file", map_name="sim map")
+    finish_draft(sim)
+    assert sim.world.floors == world.floors, "match must play the saved map"
+    assert sim.world.solid == world.solid
+
+    # a missing file falls back to the hand-built village instead of crashing
+    missing = make_sim(rounds=1, map_mode="file", map_name="gone")
+    finish_draft(missing)
+    assert any(name == "grass" for name in missing.world.floors)

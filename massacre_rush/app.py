@@ -619,6 +619,9 @@ class App:
             screens.draw_training(ui, app)
         elif name == "howto":
             screens.draw_howto(ui, app)
+        elif name == "editor":
+            from .ui.editor import draw_editor
+            draw_editor(ui, app)
         elif name == "credits":
             screens.draw_credits(ui, app)
         elif name == "lobby":

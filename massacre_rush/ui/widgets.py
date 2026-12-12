@@ -29,6 +29,8 @@ class UIContext:
         self.click = False
         self.click_pos: tuple[int, int] = (-1, -1)
         self.pressed = False
+        self.right_click = False
+        self.right_held = False
         self.wheel = 0
         self.keys: list[pygame.event.Event] = []
         self.typed: list[str] = []
@@ -47,6 +49,7 @@ class UIContext:
     # -- frame -------------------------------------------------------------
     def begin(self, events: Iterable[pygame.event.Event], dt: float) -> None:
         self.click = False
+        self.right_click = False
         self.wheel = 0
         self.keys = []
         self.typed = []
@@ -55,6 +58,7 @@ class UIContext:
         self.time += dt
         self.mouse = pygame.mouse.get_pos()
         self.pressed = pygame.mouse.get_pressed()[0]
+        self.right_held = pygame.mouse.get_pressed()[2]
         self._tooltip = None
         if self._hover_rect is not None and not self._hover_rect.collidepoint(self.mouse):
             self._hover_id = None
@@ -67,6 +71,9 @@ class UIContext:
                     self.click = True
                     self.click_pos = event.pos
                     self.pressed = True
+                elif event.button == 3:
+                    self.right_click = True
+                    self.right_held = True
                 elif event.button == 4:
                     self.wheel = 1
                 elif event.button == 5:
