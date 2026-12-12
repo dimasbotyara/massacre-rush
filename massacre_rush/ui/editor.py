@@ -1,12 +1,11 @@
-"""In-game map editor — paint unofficial maps and play them in lobbies.
+"""In-game map editor — the tool for UNOFFICIAL maps.
 
-The editor paints a 30×20 grid (the same arena the game uses) with the
-scribble-dungeon tiles: one layer for floors and one for objects, per-brush
-quarter turns, a solid flag for cover, right-click to erase.  Maps are saved
-as JSON through :mod:`mapstore` and can be picked in the lobby (``Map: My
-map``) — the host's server then streams the grid to every player, so custom
-maps work in multiplayer without sharing files.  Official maps are read-only
-curated files in ``assets/maps``; the editor is for *unofficial* maps.
+Paint floors, objects and spawn triggers tile by tile; save locally and play
+the map in a lobby (``map_mode="file"``).  Official maps stay curated: the
+editor loads them read-only as starting points but its output is always a
+user map.  A lobby host's saved map is streamed to every player by the usual
+``game:map`` payload, so custom maps work in multiplayer with no protocol
+change.
 """
 
 from __future__ import annotations
@@ -18,13 +17,25 @@ import pygame
 
 from ..mapstore import list_maps, load_map_data, save_map, user_maps_dir
 from ..render import theme
-from ..world import FLOOR_ART, OVERLAY_ART, TILE_SIZE, World, _connected
+from ..world import (
+    AUTO_SOLID,
+    FLOOR_ART,
+    OVERLAY_ART,
+    TILE_SIZE,
+    World,
+    _connected,
+)
 from .widgets import UIContext
 
-CELL = 30  # canvas pixels per grid cell at the base 1280x720 layout
+CELL = 30  # max canvas pixels per grid cell at the base 1280x720 layout
 PAPER = (255, 255, 255)
 INK = (24, 26, 34)
 TEAM_BLUE = (80, 140, 255)
+SIZES = ((20, 12), (30, 20), (40, 24), (50, 30))
+TOOLS = ("pencil", "eraser", "fill", "rect", "picker")
+TOOL_ICONS = {"pencil": "pencil", "eraser": "eraser", "fill": "paint-bucket",
+              "rect": "square", "picker": "pipette"}
+ERASE_SCOPES = ("all", "floor", "object", "spawn")
 
 
 @dataclass
@@ -44,6 +55,12 @@ class EditorState:
     brush: str = "tiles"
     rotation: int = 0
     solid_brush: bool = True
+    tool: str = "pencil"
+    erase_scope: str = "all"      # "all" | "floor" | "object" | "spawn"
+    rect_filled: bool = True
+    drag_start: tuple[int, int] | None = None
+    drag_end: tuple[int, int] | None = None
+    palette_scroll: int = 0
     message: str = ""
     show_load: bool = False
 
@@ -68,22 +85,134 @@ class EditorState:
             self.orot[i] = self.rotation & 3
             self.solid[i] = self.solid_brush if self.brush else False
 
-    def erase(self, cx: int, cy: int) -> None:
-        """Erase the topmost thing at the cell: object first, then the spawn
-        trigger, then the floor (back to blank paper). Always makes progress
-        on every click, regardless of the active layer."""
+    def erase(self, cx: int, cy: int, scope: str = "topmost") -> None:
+        """Right click erases the topmost layer (object -> spawn -> floor)
+        and always makes progress; the eraser tool uses ``erase_scope``."""
         if not self.in_canvas(cx, cy):
             return
         i = self.index(cx, cy)
-        if self.overlays[i]:
+        if scope == "topmost":
+            if self.overlays[i]:
+                self.overlays[i] = ""
+                self.orot[i] = 0
+                self.solid[i] = False
+            elif self.spawns[i]:
+                self.spawns[i] = 0
+            else:
+                self.floors[i] = "tile"
+                self.frot[i] = 0
+            return
+        if scope in ("all", "object"):
             self.overlays[i] = ""
             self.orot[i] = 0
             self.solid[i] = False
-        elif self.spawns[i]:
+        if scope in ("all", "spawn"):
             self.spawns[i] = 0
-        else:
+        if scope in ("all", "floor"):
             self.floors[i] = "tile"
             self.frot[i] = 0
+
+    def fill(self, cx: int, cy: int) -> None:
+        """Flood fill the active layer, matching by art name (not rotation)."""
+        if not self.in_canvas(cx, cy):
+            return
+        i0 = self.index(cx, cy)
+
+        def matches(i: int) -> bool:
+            if self.layer == "spawn":
+                return self.spawns[i] == target
+            if self.layer == "floor":
+                return self.floors[i] == target
+            return self.overlays[i] == target
+
+        if self.layer == "spawn":
+            target = self.spawns[i0]
+        elif self.layer == "floor":
+            target = self.floors[i0]
+        else:
+            target = self.overlays[i0]
+
+        seen: set[tuple[int, int]] = set()
+        stack = [(cx, cy)]
+        while stack:
+            x, y = stack.pop()
+            if (x, y) in seen or not self.in_canvas(x, y):
+                continue
+            i = self.index(x, y)
+            if not matches(i):
+                continue
+            seen.add((x, y))
+            self.paint(x, y)
+            stack.extend(((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)))
+
+    def pick(self, cx: int, cy: int) -> None:
+        """Eyedropper: take the art of the active layer from the cell."""
+        if not self.in_canvas(cx, cy):
+            return
+        i = self.index(cx, cy)
+        if self.layer == "spawn":
+            if self.spawns[i] in (1, 2):
+                self.brush = "spawn_a" if self.spawns[i] == 1 else "spawn_b"
+        elif self.layer == "floor":
+            self.brush = self.floors[i]
+            self.rotation = self.frot[i]
+        elif self.overlays[i]:
+            self.brush = self.overlays[i]
+            self.rotation = self.orot[i]
+            self.solid_brush = self.solid[i]
+
+    def apply_rect(self) -> None:
+        """Commit the rectangle drag with the current brush."""
+        if not self.drag_start or not self.drag_end:
+            return
+        x0, x1 = sorted((self.drag_start[0], self.drag_end[0]))
+        y0, y1 = sorted((self.drag_start[1], self.drag_end[1]))
+        for cy in range(y0, y1 + 1):
+            for cx in range(x0, x1 + 1):
+                border = cx in (x0, x1) or cy in (y0, y1)
+                if self.rect_filled or border:
+                    self.paint(cx, cy)
+
+    def resize(self, cols: int, rows: int) -> None:
+        """Resize the canvas, keeping the top-left content; frame new edges
+        and drop the old frame where it became interior."""
+        if (cols, rows) == (self.cols, self.rows):
+            return
+        old_cols, old_rows = self.cols, self.rows
+        size = cols * rows
+        floors = ["tile"] * size
+        overlays = [""] * size
+        solid = [False] * size
+        frot = [0] * size
+        orot = [0] * size
+        spawns = [0] * size
+        for cy in range(min(rows, old_rows)):
+            for cx in range(min(cols, old_cols)):
+                old, new = self.index(cx, cy), cy * cols + cx
+                floors[new] = self.floors[old]
+                overlays[new] = self.overlays[old]
+                solid[new] = self.solid[old]
+                frot[new] = self.frot[old]
+                orot[new] = self.orot[old]
+                spawns[new] = self.spawns[old]
+        self.cols, self.rows = cols, rows
+        self.floors, self.overlays = floors, overlays
+        self.solid, self.frot, self.orot = solid, frot, orot
+        self.spawns = spawns
+        # an old border frame that is now interior would fence the map in
+        for cy in range(min(rows, old_rows)):
+            for cx in range(min(cols, old_cols)):
+                on_old_edge = cx in (0, old_cols - 1) or cy in (0, old_rows - 1)
+                on_new_edge = cx in (0, cols - 1) or cy in (0, rows - 1)
+                if not on_old_edge or on_new_edge:
+                    continue
+                i = self.index(cx, cy)
+                if (self.overlays[i] in ("wall", "wall_corner")
+                        and self.floors[i] == "tile" and not self.spawns[i]):
+                    self.overlays[i] = ""
+                    self.orot[i] = 0
+                    self.solid[i] = False
+        _frame(self)
 
     def to_world(self) -> World:
         return World(seed=0, cols=self.cols, rows=self.rows, fixed=True,
@@ -101,6 +230,29 @@ class EditorState:
         self.spawns = list(world.spawns or [0] * (world.cols * world.rows))
 
 
+def _frame(state: EditorState) -> None:
+    """Border walls + corners on blank edge cells (the map boundary)."""
+    cols, rows = state.cols, state.rows
+
+    def put(cx: int, cy: int, art: str, rot: int) -> None:
+        i = state.index(cx, cy)
+        if not state.overlays[i]:
+            state.overlays[i] = art
+            state.orot[i] = rot
+            state.solid[i] = True
+
+    put(0, 0, "wall_corner", 0)
+    put(cols - 1, 0, "wall_corner", 3)
+    put(0, rows - 1, "wall_corner", 1)
+    put(cols - 1, rows - 1, "wall_corner", 2)
+    for cx in range(cols):
+        put(cx, 0, "wall", 0)
+        put(cx, rows - 1, "wall", 2)
+    for cy in range(rows):
+        put(0, cy, "wall", 1)
+        put(cols - 1, cy, "wall", 3)
+
+
 def _blank_grid(cols: int, rows: int) -> EditorState:
     """A fresh canvas: blank paper floor plus the framed border walls."""
     state = EditorState(cols=cols, rows=rows)
@@ -111,28 +263,7 @@ def _blank_grid(cols: int, rows: int) -> EditorState:
     state.frot = [0] * size
     state.orot = [0] * size
     state.spawns = [0] * size
-
-    def put(px: int, py: int, art: str, rot: int) -> None:
-        for qx, qy, dr in ((px, py, 0), (cols - 1 - px, rows - 1 - py, 2)):
-            i = state.index(qx, qy)
-            state.overlays[i] = art
-            state.orot[i] = (rot + dr) & 3
-            state.solid[i] = True
-
-    for cx in range(cols):
-        for cy in (0, rows - 1):
-            i = state.index(cx, cy)
-            state.overlays[i] = "wall"
-            state.orot[i] = 0 if cy == 0 else 2
-            state.solid[i] = True
-    for cy in range(rows):
-        for cx in (0, cols - 1):
-            i = state.index(cx, cy)
-            state.overlays[i] = "wall"
-            state.orot[i] = 1 if cx == 0 else 3
-            state.solid[i] = True
-    put(0, 0, "wall_corner", 0)
-    put(cols - 1, 0, "wall_corner", 3)
+    _frame(state)
     return state
 
 
@@ -185,9 +316,8 @@ def draw_editor(ui: UIContext, app: Any) -> None:
     scale = min(width / 1280.0, height / 720.0)
     state: EditorState = getattr(app, "editor", None)
     if state is None:
-        state = EditorState()
-        state.load_world(World(seed=0, fixed=True))
-        state.name = "my map"
+        state = _blank_grid(30, 20)
+        state.brush = "tile"
         app.editor = state
 
     def sx(x: float) -> int:
@@ -198,8 +328,6 @@ def draw_editor(ui: UIContext, app: Any) -> None:
     if ui.escape and not ui.focus:
         app.set_screen("menu")
         return
-    if ui.wheel:
-        state.rotation = (state.rotation + ui.wheel) & 3
     if ui.pressed_key(pygame.K_r):
         state.rotation = (state.rotation + 1) & 3
 
@@ -210,7 +338,7 @@ def draw_editor(ui: UIContext, app: Any) -> None:
             theme.ACCENT)
     ui.label(surface, (bar.x + sx(52), bar.y + sx(12)), t("editor.title"),
              22, theme.TEXT)
-    name_rect = pygame.Rect(bar.x + sx(300), bar.y + sx(8), sx(260), sx(36))
+    name_rect = pygame.Rect(bar.x + sx(300), bar.y + sx(8), sx(240), sx(36))
     if ui.focus != "editor_name":
         ui.values["editor_name"] = state.name
     new_name, _ = ui.text_input(surface, name_rect, "editor_name",
@@ -218,13 +346,25 @@ def draw_editor(ui: UIContext, app: Any) -> None:
                                 max_length=32)
     if new_name.strip() and new_name.strip() != state.name:
         state.name = new_name.strip()
+    size_labels = [f"{c}x{r}" for c, r in SIZES]
+    current = next((n for n, (c, r) in enumerate(SIZES)
+                    if (c, r) == (state.cols, state.rows)), 1)
+    ui.label(surface, (bar.x + sx(556), bar.y + sx(18)), t("editor.size"),
+             14, theme.MUTED)
+    new_size = ui.picker(surface,
+                         pygame.Rect(bar.x + sx(640), bar.y + sx(8),
+                                     sx(180), sx(36)),
+                         size_labels, current, "")
+    if new_size != current:
+        state.resize(*SIZES[new_size])
     bx = bar.right - sx(430)
     if ui.button(surface, pygame.Rect(bx, bar.y + sx(8), sx(96), sx(36)),
                  t("editor.new"), icon="sparkle", size=14):
-        app.editor = _blank_grid(30, 20)
-        state = app.editor
+        state = _blank_grid(state.cols, state.rows)
+        state.brush = "tile"
         state.name = new_name.strip() or "my map"
         state.message = t("editor.new_map")
+        app.editor = state
     if ui.button(surface, pygame.Rect(bx + sx(104), bar.y + sx(8), sx(110),
                                       sx(36)),
                  t("editor.save"), icon="check", primary=True, size=14):
@@ -250,7 +390,7 @@ def draw_editor(ui: UIContext, app: Any) -> None:
                  t("editor.layer_floor"), size=12,
                  primary=state.layer == "floor"):
         state.layer = "floor"
-        state.brush = state.brush if state.brush in FLOOR_ART else "tiles"
+        state.brush = state.brush if state.brush in FLOOR_ART else "tile"
     if ui.button(surface, pygame.Rect(panel.x + sx(10) + third, panel.y + sx(8),
                                       third, sx(36)),
                  t("editor.layer_object"), size=12,
@@ -266,9 +406,42 @@ def draw_editor(ui: UIContext, app: Any) -> None:
         if state.brush not in ("spawn_a", "spawn_b"):
             state.brush = "spawn_a"
 
-    top = panel.y + sx(52)
+    # -- tool row ---------------------------------------------------------
+    tool_w = (panel.width - sx(16)) // len(TOOLS)
+    for n, tool in enumerate(TOOLS):
+        rect = pygame.Rect(panel.x + sx(8) + n * tool_w, panel.y + sx(52),
+                           tool_w - sx(4), sx(40))
+        selected = state.tool == tool
+        ui.panel(surface, rect,
+                 theme.PANEL_LIGHT if selected or rect.collidepoint(ui.mouse)
+                 else theme.PANEL,
+                 theme.ACCENT if selected else theme.BORDER, radius=8)
+        icon_img = ui.assets.icon(TOOL_ICONS[tool], sx(22),
+                                  theme.ACCENT if selected else theme.MUTED)
+        surface.blit(icon_img, (rect.centerx - icon_img.get_width() // 2,
+                                rect.centery - icon_img.get_height() // 2))
+        if rect.collidepoint(ui.mouse) and ui.click:
+            state.tool = tool
+            state.drag_start = state.drag_end = None
+
+    # -- tool options -----------------------------------------------------
+    if state.tool == "eraser":
+        scope_labels = [t(f"editor.scope_{s}") for s in ERASE_SCOPES]
+        new_scope = ui.picker(surface,
+                              pygame.Rect(panel.x + sx(8), panel.y + sx(100),
+                                          panel.width - sx(16), sx(34)),
+                              scope_labels, ERASE_SCOPES.index(state.erase_scope),
+                              "")
+        state.erase_scope = ERASE_SCOPES[new_scope]
+    elif state.tool == "rect":
+        state.rect_filled = ui.toggle(
+            surface, pygame.Rect(panel.x + sx(8), panel.y + sx(100),
+                                 panel.width - sx(16), sx(34)),
+            state.rect_filled, t("editor.rect_filled"))
+
+    # -- art / spawn palette grid ----------------------------------------
     if state.layer == "spawn":
-        items: tuple[str, ...] = ()
+        top = panel.y + sx(142)
         for n, (key, label, color) in enumerate((
                 ("spawn_a", t("editor.spawn_a"), TEAM_BLUE),
                 ("spawn_b", t("editor.spawn_b"), theme.RED))):
@@ -290,39 +463,48 @@ def draw_editor(ui: UIContext, app: Any) -> None:
                 state.brush = key
     else:
         items = (FLOOR_ART if state.layer == "floor" else OVERLAY_ART[1:])
-    cols_n = 3
-    cell_w = (panel.width - sx(16)) // cols_n
-    cell_h = sx(58)
-    top = panel.y + sx(52)
-    for n, art in enumerate(items):
-        gx, gy = n % cols_n, n // cols_n
-        cell = pygame.Rect(panel.x + sx(8) + gx * cell_w, top + gy * cell_h,
-                           cell_w - sx(4), cell_h - sx(4))
-        selected = state.brush == art
-        ui.panel(surface, cell,
-                 theme.PANEL_LIGHT if selected or cell.collidepoint(ui.mouse)
-                 else theme.PANEL,
-                 theme.ACCENT if selected else theme.BORDER, radius=7)
-        try:
-            if state.layer == "floor":
-                icon_img = ui.assets.tile(art, sx(30))
-            else:
-                icon_img = ui.assets.image("tiles", art, sx(30))
-        except Exception:
-            icon_img = None
-        if icon_img is not None:
-            surface.blit(icon_img, (cell.centerx - icon_img.get_width() // 2,
-                                    cell.y + sx(4)))
-        label = app.assets.fit_text(art, cell.width - sx(8), "ui",
-                                    11, theme.TEXT if selected else theme.MUTED)
-        surface.blit(label, (cell.centerx - label.get_width() // 2,
-                             cell.bottom - sx(18)))
-        if cell.collidepoint(ui.mouse) and ui.click:
-            state.brush = art
-            if state.layer == "object":
-                state.solid_brush = art not in ("campfire", "plants",
-                                                "bridge", "doorway",
-                                                "dragon", "wall_edge")
+        cols_n = 3
+        cell_w = (panel.width - sx(16)) // cols_n
+        cell_h = sx(58)
+        grid = pygame.Rect(panel.x + sx(8), panel.y + sx(142),
+                           panel.width - sx(16),
+                           panel.bottom - sx(72) - (panel.y + sx(142)))
+        rows_n = (len(items) + cols_n - 1) // cols_n
+        max_scroll = max(0, rows_n * cell_h - grid.height)
+        if grid.collidepoint(ui.mouse) and ui.wheel:
+            state.palette_scroll = max(0, min(max_scroll,
+                                              state.palette_scroll
+                                              - ui.wheel * cell_h))
+        surface.set_clip(grid)
+        for n, art in enumerate(items):
+            gx, gy = n % cols_n, n // cols_n
+            cell = pygame.Rect(grid.x + gx * cell_w,
+                               grid.y + gy * cell_h - state.palette_scroll,
+                               cell_w - sx(4), cell_h - sx(4))
+            selected = state.brush == art
+            ui.panel(surface, cell,
+                     theme.PANEL_LIGHT if selected or cell.collidepoint(ui.mouse)
+                     else theme.PANEL,
+                     theme.ACCENT if selected else theme.BORDER, radius=7)
+            try:
+                if state.layer == "floor":
+                    icon_img = ui.assets.tile(art, sx(30))
+                else:
+                    icon_img = ui.assets.image("tiles", art, sx(30))
+            except Exception:
+                icon_img = None
+            if icon_img is not None:
+                surface.blit(icon_img, (cell.centerx - icon_img.get_width() // 2,
+                                        cell.y + sx(4)))
+            label = app.assets.fit_text(art, cell.width - sx(8), "ui",
+                                        11, theme.TEXT if selected else theme.MUTED)
+            surface.blit(label, (cell.centerx - label.get_width() // 2,
+                                 cell.bottom - sx(18)))
+            if cell.collidepoint(ui.mouse) and ui.click and grid.collidepoint(ui.mouse):
+                state.brush = art
+                if state.layer == "object":
+                    state.solid_brush = art in AUTO_SOLID
+        surface.set_clip(None)
 
     # brush tools at the bottom of the palette
     tools_y = panel.bottom - sx(64)
@@ -332,30 +514,33 @@ def draw_editor(ui: UIContext, app: Any) -> None:
     state.solid_brush = ui.toggle(
         surface, pygame.Rect(panel.x + sx(16) + half, tools_y, half, sx(34)),
         state.solid_brush, t("editor.solid"))
-    hint = app.assets.fit_text(t("editor.erase_hint"), panel.width - sx(20),
+    hint_key = {"pencil": "editor.hint_pencil", "eraser": "editor.hint_eraser",
+                "fill": "editor.hint_fill", "rect": "editor.hint_rect",
+                "picker": "editor.hint_picker"}[state.tool]
+    hint = app.assets.fit_text(t(hint_key), panel.width - sx(20),
                                "ui", 12, theme.MUTED)
     surface.blit(hint, (panel.x + sx(10), panel.bottom - sx(24)))
 
     # -- canvas -----------------------------------------------------------
-    canvas = pygame.Rect(sx(316), sx(72), sx(900), sx(600))
-    canvas.w = state.cols * sx(CELL)
-    canvas.h = state.rows * sx(CELL)
+    area = pygame.Rect(sx(316), sx(72), sx(900), sx(600))
+    size = max(8, min(sx(CELL), area.w // state.cols, area.h // state.rows))
+    canvas = pygame.Rect(0, 0, state.cols * size, state.rows * size)
+    canvas.center = area.center
     canvas_rect = pygame.Rect(canvas.x - sx(3), canvas.y - sx(3),
                               canvas.w + sx(6), canvas.h + sx(6))
     ui.panel(surface, canvas_rect, PAPER, INK, radius=4)
     surface.fill(PAPER, canvas)
     sprite_cache: dict[tuple[str, int, int], pygame.Surface] = {}
 
-    def sprite(art: str, rot: int, size: int) -> pygame.Surface:
-        key = (art, rot, size)
+    def sprite(art: str, rot: int, px: int) -> pygame.Surface:
+        key = (art, rot, px)
         if key not in sprite_cache:
-            base = (ui.assets.tile(art, size) if art in FLOOR_ART
-                    else ui.assets.image("tiles", art, size))
+            base = (ui.assets.tile(art, px) if art in FLOOR_ART
+                    else ui.assets.image("tiles", art, px))
             sprite_cache[key] = (pygame.transform.rotate(base, rot * 90)
                                  if rot else base)
         return sprite_cache[key]
 
-    size = sx(CELL)
     for cy in range(state.rows):
         for cx in range(state.cols):
             i = state.index(cx, cy)
@@ -382,18 +567,46 @@ def draw_editor(ui: UIContext, app: Any) -> None:
         pygame.draw.line(surface, grid_color, (canvas.x, canvas.y + cy * size),
                          (canvas.right, canvas.y + cy * size), 1)
 
-    # hover + painting
+    # hover + tools
+    hover: tuple[int, int] | None = None
     if canvas.collidepoint(ui.mouse):
         cx = (ui.mouse[0] - canvas.x) // size
         cy = (ui.mouse[1] - canvas.y) // size
         if state.in_canvas(cx, cy):
-            hover = pygame.Rect(canvas.x + cx * size, canvas.y + cy * size,
-                                size, size)
-            pygame.draw.rect(surface, theme.ACCENT, hover, 2)
-            if ui.pressed:
-                state.paint(cx, cy)
-            if ui.right_held:
-                state.erase(cx, cy)
+            hover = (cx, cy)
+            rect = pygame.Rect(canvas.x + cx * size, canvas.y + cy * size,
+                               size, size)
+            pygame.draw.rect(surface, theme.ACCENT, rect, 2)
+    if hover is not None:
+        cx, cy = hover
+        if ui.right_held:
+            state.erase(cx, cy, "topmost")
+        elif state.tool == "pencil" and ui.pressed:
+            state.paint(cx, cy)
+        elif state.tool == "eraser" and ui.pressed:
+            state.erase(cx, cy, state.erase_scope)
+        elif state.tool == "fill" and ui.click:
+            state.fill(cx, cy)
+        elif state.tool == "picker" and ui.click:
+            state.pick(cx, cy)
+        elif state.tool == "rect" and ui.click:
+            state.drag_start = (cx, cy)
+            state.drag_end = (cx, cy)
+        elif state.tool == "rect" and state.drag_start and ui.pressed:
+            state.drag_end = (cx, cy)
+    if state.tool == "rect" and state.drag_start:
+        if not ui.pressed:
+            state.apply_rect()
+            state.drag_start = state.drag_end = None
+        else:
+            x0, x1 = sorted((state.drag_start[0], (state.drag_end or state.drag_start)[0]))
+            y0, y1 = sorted((state.drag_start[1], (state.drag_end or state.drag_start)[1]))
+            preview = pygame.Rect(canvas.x + x0 * size, canvas.y + y0 * size,
+                                  (x1 - x0 + 1) * size, (y1 - y0 + 1) * size)
+            shade = pygame.Surface(preview.size, pygame.SRCALPHA)
+            shade.fill((89, 220, 255, 50))
+            surface.blit(shade, preview.topleft)
+            pygame.draw.rect(surface, theme.ACCENT, preview, 2)
 
     # -- load overlay -----------------------------------------------------
     if state.show_load:
@@ -461,7 +674,9 @@ def draw_editor(ui: UIContext, app: Any) -> None:
         surface.blit(msg, (status_x, height - sx(30)))
         status_x += msg.get_width() + sx(16)
     for warning in warnings:
-        text = app.assets.text(warning, "ui", int(15 * ui.scale), theme.RED)
+        text = app.assets.fit_text(warning,
+                                   width - status_x - sx(16), "ui",
+                                   int(15 * ui.scale), theme.RED)
         surface.blit(text, (status_x, height - sx(30)))
         status_x += text.get_width() + sx(16)
     ui.toast(surface, app.notifications)
@@ -481,3 +696,6 @@ def _load_into(state: EditorState, map_name: str) -> None:
     state.solid = loaded.solid
     state.frot = loaded.frot
     state.orot = loaded.orot
+    state.spawns = loaded.spawns
+    state.palette_scroll = 0
+    state.drag_start = state.drag_end = None
