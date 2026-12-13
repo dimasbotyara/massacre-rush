@@ -28,6 +28,7 @@ from .constants import (
     ROUND_BREAK_TIME,
     TEAM_A,
     TEAM_B,
+    TILE_SIZE,
     GameSettings,
     InputState,
     PlayerStats,
@@ -968,6 +969,39 @@ class Simulation:
                 best, best_d = enemy, d
         return best
 
+    def _crumble_wall(self, x: float, y: float, radius: float) -> bool:
+        """A shot clips a solid ``wall_damaged`` cell: it becomes the
+        passable ``wall_demolished`` texture and the bullet flies on.
+
+        The hole lives for the round only — ``begin_fighting`` rebuilds the
+        world from the map file, so every round starts with the walls back.
+        """
+        assert self.world is not None
+        # same cell sweep as World.collides, so we break exactly the cell
+        # the projectile actually touched
+        min_cx = int((x - radius) // TILE_SIZE)
+        max_cx = int((x + radius) // TILE_SIZE)
+        min_cy = int((y - radius) // TILE_SIZE)
+        max_cy = int((y + radius) // TILE_SIZE)
+        for cy in range(min_cy, max_cy + 1):
+            for cx in range(min_cx, max_cx + 1):
+                if not self.world.in_bounds(cx, cy):
+                    continue
+                i = self.world.index(cx, cy)
+                if self.world.overlays[i] != "wall_damaged" \
+                        or not self.world.solid[i]:
+                    continue
+                left, top = cx * TILE_SIZE, cy * TILE_SIZE
+                nearest_x = max(left, min(x, left + TILE_SIZE))
+                nearest_y = max(top, min(y, top + TILE_SIZE))
+                if (x - nearest_x) ** 2 + (y - nearest_y) ** 2 >= radius * radius:
+                    continue
+                self.world.overlays[i] = "wall_demolished"
+                self.world.solid[i] = False
+                self.emit("wall_break", cx=cx, cy=cy)
+                return True
+        return False
+
     def _step_bullets(self, dt: float) -> None:
         assert self.world is not None
         # Newly spawned bullets (split / explosions) go into a fresh list so
@@ -998,8 +1032,10 @@ class Simulation:
             nx = bullet.x + bullet.vx * dt
             ny = bullet.y + bullet.vy * dt
 
-            # walls
-            if self.world.collides(nx, ny, bullet.radius):
+            # walls — a shot crumbles a damaged wall and keeps flying
+            # through the hole it just opened; anything else still stops it
+            if self.world.collides(nx, ny, bullet.radius) \
+                    and not self._crumble_wall(nx, ny, bullet.radius):
                 if bullet.bounce > 0:
                     bullet.bounce -= 1
                     if self.world.collides(bullet.x + bullet.vx * dt, bullet.y, bullet.radius):

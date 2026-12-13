@@ -307,6 +307,75 @@ def test_village_is_the_default_fixed_map() -> None:
     assert sum(1 for s in sim.world.solid if s) > 100, "solid props missing"
     assert len(sim.world.spawn_points(TEAM_A, 4)) == 4
     assert len(sim.world.spawn_points(TEAM_B, 4)) == 4
+    # the official map ships the destructible-wall feature: every damaged
+    # wall is a solid half-block waiting for a shot
+    damaged = [i for i, name in enumerate(sim.world.overlays)
+               if name == "wall_damaged"]
+    assert damaged, "the official map must have damaged walls"
+    assert all(sim.world.solid[i] for i in damaged), \
+        "damaged walls must be solid until shot"
+
+
+def test_shot_crumbles_a_damaged_wall_and_the_next_round_restores_it() -> None:
+    import math
+
+    from massacre_rush.constants import TILE_SIZE
+
+    sim = make_sim(rounds=1)
+    finish_draft(sim)
+    world = sim.world
+    # a real damaged wall of the official map with an open approach lane,
+    # so the shot flies in from a free neighbour cell
+    dirs = (((1, 0), 0.0), ((-1, 0), math.pi),
+            ((0, 1), math.pi / 2), ((0, -1), -math.pi / 2))
+    enemies = [p for p in sim.players.values() if p.team != TEAM_A]
+    shot: tuple[int, int, int, float] | None = None
+    for i, name in enumerate(world.overlays):
+        if name != "wall_damaged":
+            continue
+        cx, cy = i % world.cols, i // world.cols
+        # keep the lane away from the enemies, who never move in this test
+        if any(math.hypot((cx + 0.5) * TILE_SIZE - e.x,
+                          (cy + 0.5) * TILE_SIZE - e.y) < 4 * TILE_SIZE
+               for e in enemies):
+            continue
+        for (dx, dy), angle in dirs:
+            nx, ny = cx + dx, cy + dy
+            if 0 <= nx < world.cols and 0 <= ny < world.rows \
+                    and not world.solid[world.index(nx, ny)]:
+                shot = (cx, cy, i, angle)
+                break
+        if shot:
+            break
+    assert shot is not None, "the official map needs an approachable wall"
+    cx, cy, i, angle = shot
+    assert world.solid[i], "a damaged wall must be solid before the shot"
+
+    shooter = next(p for p in sim.players.values() if p.team == TEAM_A)
+    # spawn8 px inside the free neighbour cell, aimed at the wall
+    spawn_x = (cx + 0.5) * TILE_SIZE - math.cos(angle) * (TILE_SIZE / 2 + 8)
+    spawn_y = (cy + 0.5) * TILE_SIZE - math.sin(angle) * (TILE_SIZE / 2 + 8)
+    bullet = sim._spawn_bullet(shooter, angle, x=spawn_x, y=spawn_y, ttl=2.0)
+    assert bullet is not None
+    for _ in range(60):
+        sim.step()
+        if world.overlays[i] == "wall_demolished":
+            break
+    assert world.overlays[i] == "wall_demolished", "the wall never crumbled"
+    assert not world.solid[i], "the hole must be walkable"
+    assert any(e["t"] == "wall_break" and e["cx"] == cx and e["cy"] == cy
+               for e in sim.events), "the clients were never told"
+    assert bullet.id in {b.id for b in sim.bullets}, \
+        "the shot must fly on through the hole it just opened"
+    assert math.hypot(bullet.x - spawn_x, bullet.y - spawn_y) > 0, \
+        "the bullet kept moving instead of stopping on the wall"
+
+    # a fresh round rebuilds the map from disk: the wall is solid again
+    sim.begin_fighting()
+    fresh = sim.world
+    assert fresh is not world, "the round must start from a pristine map"
+    assert fresh.overlays[i] == "wall_damaged"
+    assert fresh.solid[i]
 
 
 def test_same_seed_builds_the_same_world() -> None:

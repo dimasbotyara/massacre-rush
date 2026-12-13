@@ -346,7 +346,10 @@ def test_fps_benchmark_big_map_dynamic_cache(headless_display) -> None:
     baked = renderer.static
     assert baked is not None
     snapshot = make_snapshot(4)
-    snapshot["b"] = [[i * 20.0 % 1900, 100 + i * 37 % 1000, i * 0.2, 0, 1]
+    # wire format: [id, x, y, vx, vy, team, radius, kind, crit]
+    snapshot["b"] = [[i, i * 20.0 % 1900, 100 + i * 37 % 1000,
+                      math.cos(i * 0.2), math.sin(i * 0.2), i % 2, 3.0,
+                      "normal", i % 5 == 0]
                      for i in range(90)]
     snapshot["fx"] = [{"x": 100 + i, "y": 200 + i, "t": "spark"} for i in range(40)]
     clock = pygame.time.Clock()
