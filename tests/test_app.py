@@ -140,3 +140,30 @@ def test_credits_list_the_promised_projects_and_links(headless_display) -> None:
                      "pygame.org", "socket.io", "fonts.google.com"):
         assert any(expected in url for url in urls), f"credits missing {expected}"
     assert sum(len(entries) for _, _, entries in CREDITS_SECTIONS) >= 10
+
+
+def test_frames_composite_into_an_offscreen_surface(headless_display) -> None:
+    """Every screen draws into a regular offscreen frame that reaches the
+    window through a single opaque blit.
+
+    On some Windows setups per-pixel alpha blends correctly only into
+    regular surfaces — alpha sprites blitted straight into the window
+    surface come out as opaque black boxes (behind the crosshair,
+    players and name labels), while the identical blends of the static
+    map bake render fine.  Compositing offscreen and copying once needs
+    no blending at all, so the frame must be a plain opaque surface and
+    the window handle must be restored afterwards.
+    """
+    app = App()
+    try:
+        window = app.screen
+        app._draw(0.016)
+        assert app.screen is window, "the window handle must be restored"
+        assert app._frame is not None, "drawing must go through a frame"
+        assert not (app._frame.get_flags() & pygame.SRCALPHA), \
+            "the frame must be a plain opaque surface"
+        assert app._frame.get_size() == window.get_size()
+        # _present_frame copied the frame over — spot-check a pixel
+        assert app._frame.get_at((7, 9)) == window.get_at((7, 9))
+    finally:
+        app.shutdown()

@@ -42,6 +42,10 @@ class App:
         self.version = VERSION
         pygame.display.set_caption(f"💥 MASSACRE RUSH  v{VERSION}")
         self.screen = self._make_display()
+        # Screens draw into an offscreen frame that is copied into the
+        # window once per frame — see _begin_frame().
+        self._frame: pygame.Surface | None = None
+        self._window: pygame.Surface | None = None
         try:
             pygame.scrap.init()
         except Exception:
@@ -594,6 +598,32 @@ class App:
         finally:
             self.shutdown()
 
+    def _begin_frame(self) -> None:
+        """Redirect all drawing into an offscreen frame.
+
+        Some Windows setups blend per-pixel alpha correctly only into
+        regular surfaces: alpha sprites blitted straight into the window
+        surface come out as opaque black boxes (the classic black
+        rectangles behind the crosshair, players and name labels).
+        Compositing the whole frame on a plain surface — the exact
+        path the static map bake already uses, which renders correctly
+        everywhere — and copying it over in one opaque blit needs no
+        blending at all, so it sidesteps the broken path.
+        """
+        size = self.screen.get_size()
+        if self._frame is None or self._frame.get_size() != size:
+            self._frame = pygame.Surface(size)
+        self._window = self.screen
+        self.screen = self._frame
+
+    def _present_frame(self) -> None:
+        """Copy the offscreen frame into the window in one opaque blit."""
+        window = self._window
+        frame = self._frame
+        self.screen = window
+        if window is not None and frame is not None:
+            window.blit(frame, (0, 0))
+
     def _draw(self, dt: float) -> None:
         ui, app = self.ui, self
         name = self.screen_name
@@ -608,6 +638,13 @@ class App:
                 self.renderer.follow_id = None
         else:
             self.renderer.follow_id = None
+        self._begin_frame()
+        try:
+            self._draw_screen(ui, app, name, dt)
+        finally:
+            self._present_frame()
+
+    def _draw_screen(self, ui: Any, app: Any, name: str, dt: float) -> None:
         if name == "menu":
             screens.draw_menu(ui, app)
         elif name == "join":
@@ -664,6 +701,7 @@ class App:
         })
         self.local_id = "local"
         self.render_snapshot = self.snapshot
+        self._begin_frame()
         self.renderer.spawn_events([{"t": "hit", "x": 420, "y": 400, "d": 12}])
         self.renderer.update(0.016)
         self.renderer.draw(self.screen, self.snapshot, self.local_id, (640, 360))
@@ -711,6 +749,7 @@ class App:
                      lambda: screens.draw_connecting(self.ui, self)):
             self.ui.begin([], 0.016)
             draw()
+        self._present_frame()
         pygame.display.flip()
 
     def shutdown(self) -> None:
