@@ -33,6 +33,27 @@ def test_from_map_data_rejects_garbage_and_sanitises_art() -> None:
     assert fixed.overlays[0] == ""
 
 
+def test_legacy_object_art_on_the_floor_layer_moves_to_objects() -> None:
+    """Saves made before the reclassification kept carpet/planks as floors."""
+    world = World(seed=0, fixed=True)
+    data = world.to_map_data("old")
+    free = [i for i, name in enumerate(data["overlays"]) if not name]
+    taken = next(i for i, name in enumerate(data["overlays"]) if name)
+    data["floors"][free[0]] = "carpet"
+    data["floors"][free[1]] = "planks"
+    data["frot"][free[1]] = 2          # the quarter-turn travels with the art
+    data["floors"][taken] = "carpet"   # an object owns this cell already
+    data["floors"][free[2]] = "wall"   # hand-edited: walls belong on top
+    fixed = World.from_map_data(data)
+    assert fixed is not None
+    assert fixed.overlays[free[0]] == "carpet"
+    assert fixed.floors[free[0]] == "tiles"
+    assert fixed.overlays[free[1]] == "planks" and fixed.orot[free[1]] == 2
+    assert fixed.overlays[taken] == data["overlays"][taken], "keep the object"
+    assert fixed.floors[taken] == "tiles", "the buried rug is dropped"
+    assert fixed.overlays[free[2]] == "wall" and fixed.solid[free[2]] is True
+
+
 def test_save_load_and_official_village(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("MASSACRE_RUSH_CONFIG_DIR", str(tmp_path))
     world = World(seed=0, fixed=True)
