@@ -11,6 +11,11 @@ and ship with the game.  When a lobby host picks a map by name, the host's
 server loads the file and streams the grid to every client through the
 usual ``game:map`` payload — so one player's custom map works in multiplayer
 without anyone else having the file.
+
+The bundle also decides the game's DEFAULT map: ``map_mode="fixed"`` plays
+:func:`default_map_world`, so replacing the file in ``assets/maps`` replaces
+the map every match starts on.  The procedural modes (``random``/``custom``)
+keep using the generator in :mod:`massacre_rush.world`.
 """
 
 from __future__ import annotations
@@ -89,3 +94,21 @@ def load_map_world(name: str) -> World | None:
     if data is None:
         return None
     return World.from_map_data(data)
+
+
+def default_map_name() -> str | None:
+    """Name of the bundled map the game falls back to (``map_mode="fixed"``).
+
+    The bundle holds the one curated map; swapping that file swaps the
+    default map with no code change.  If several official maps ship, the
+    first one sorted wins — hosts can still pick any of them by name in
+    ``file`` mode.
+    """
+    official, _ = list_maps()
+    return official[0] if official else None
+
+
+def default_map_world() -> World | None:
+    """The default map as a playable world, or ``None`` with an empty bundle."""
+    name = default_map_name()
+    return load_map_world(name) if name else None

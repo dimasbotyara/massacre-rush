@@ -188,7 +188,7 @@ class GameSettings:
     def resolve_match_seed(self) -> int:
         """The seed driving map generation for the whole match.
 
-        * ``fixed``  — 0: the hand-built village (seed ignored);
+        * ``fixed``  — 0: the bundled official map (seed ignored);
         * ``file``   — 0: a map file loaded from disk (seed ignored);
         * ``custom`` — stable hash of the host's seed text (letters fine);
         * ``random`` — fresh random seed every match.

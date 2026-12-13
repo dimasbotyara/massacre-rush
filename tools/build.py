@@ -2,8 +2,10 @@
 
 Uses PyInstaller.  Only the asset folders the game actually reads are bundled
 (``assets/kenney_scribble-dungeons``, ``assets/ui``, ``assets/fonts``,
-``assets/licenses``) — the other original Kenney packs stay in the repository
-for reference and are not shipped.
+``assets/licenses``, ``assets/maps``) — the other original Kenney packs stay
+in the repository for reference and are not shipped.  ``assets/maps`` matters:
+it holds the official maps, including the default map ``map_mode="fixed"``
+plays.
 
     python tools/build.py                       # onefile for this platform
     python tools/build.py --onedir              # faster startup, folder build
@@ -27,7 +29,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ENTRY = ROOT / "run_game.py"
-BUNDLED = ("kenney_scribble-dungeons", "ui", "fonts", "licenses")
+BUNDLED = ("kenney_scribble-dungeons", "ui", "fonts", "licenses", "maps")
 HIDDEN_IMPORTS = (
     "aiohttp", "socketio", "engineio", "engineio.async_drivers.aiohttp",
     "engineio.async_drivers.threading", "websocket", "requests",
