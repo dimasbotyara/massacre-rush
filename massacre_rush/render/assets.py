@@ -16,10 +16,11 @@ from __future__ import annotations
 
 import functools
 import math
-import sys
 from pathlib import Path
 
 import pygame
+
+from ..paths import asset_root
 
 FONTS = {
     # Press Start 2P, Rubik Pixels and Dot Gothic 16 cover the complete
@@ -47,13 +48,6 @@ CHARACTER_WEAPONS = ("weapon_sword", "weapon_bow", "weapon_staff", "weapon_axe")
 
 def _has_cyrillic(value: str) -> bool:
     return any("\u0400" <= char <= "\u052f" for char in value)
-
-
-def asset_root() -> Path:
-    bundled = getattr(sys, "_MEIPASS", None)
-    if bundled:
-        return Path(bundled) / "assets"
-    return Path(__file__).resolve().parents[2] / "assets"
 
 
 def _has_display() -> bool:

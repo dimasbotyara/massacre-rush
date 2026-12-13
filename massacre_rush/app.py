@@ -307,12 +307,15 @@ class App:
                 elif self.net.room_code:
                     self.net.list_rooms()
             elif event == "connect_error":
-                self.message = t("error.server_unreachable")
+                # exactly one notice: the message line OR a toast, never both
                 if self.screen_name == "connecting":
+                    self.message = t("error.server_unreachable")
                     self.set_screen("menu")
-                self.notification(t("error.server_unreachable"))
+                else:
+                    self.notification(t("error.server_unreachable"))
             elif event == "disconnected":
-                self.message = t("common.reconnecting")
+                # the persistent message and the toast used to say
+                # "reconnecting" at the same time — keep the toast only
                 self.notification(t("error.connection_lost"))
             elif event == Ev.WELCOME:
                 if data.get("resumed"):

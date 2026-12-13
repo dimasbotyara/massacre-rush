@@ -76,6 +76,7 @@ KILL_ICONS = {
     "orb": "heart",
     "dash": "footprints",
     "melee": "hammer",
+    "trap": "circle-alert",
     "default": "swords",
 }
 
