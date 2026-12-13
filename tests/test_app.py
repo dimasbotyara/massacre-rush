@@ -167,3 +167,32 @@ def test_frames_composite_into_an_offscreen_surface(headless_display) -> None:
         assert app._frame.get_at((7, 9)) == window.get_at((7, 9))
     finally:
         app.shutdown()
+
+
+def test_background_paints_the_offscreen_frame(headless_display) -> None:
+    """ui.background() must clear the frame that screens draw into.
+
+    It used to fall through to pygame.display.get_surface() — the window
+    — so the offscreen frame was never cleared and every screen piled
+    up on top of the last one (lobby + draft + settings all visible at
+    once after the offscreen-compositing change).
+    """
+    from massacre_rush.render import theme
+
+    app = App()
+    try:
+        app._begin_frame()
+        app.ui.background()
+        frame = app._frame
+        assert frame is not None
+        # A spot far from any widget: the background fill plus the blue
+        # glow circle background() blends in (tolerance covers both).
+        # An unpainted frame would read (0, 0, 0) — 27 off theme.BG.
+        pixel = frame.get_at((frame.get_width() // 2 + 8, 4))[:3]
+        bg = theme.BG[:3]
+        assert max(abs(pixel[i] - bg[i]) for i in range(3)) <= 20, \
+            f"background landed outside the frame: {pixel} vs {bg}"
+        app._present_frame()
+        assert app.screen is not frame, "the window handle must be restored"
+    finally:
+        app.shutdown()
