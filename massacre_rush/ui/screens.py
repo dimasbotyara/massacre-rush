@@ -941,7 +941,8 @@ def draw_game(ui: UIContext, app: Any, dt: float) -> None:
 
     if app.paused:
         shade = pygame.Surface((width, height), pygame.SRCALPHA)
-        shade.fill((8, 10, 20, 170))
+        # light enough that the arena behind stays readable while paused
+        shade.fill((8, 10, 20, 110))
         surface.blit(shade, (0, 0))
         label = app.assets.text(t("game.paused"), "title", 30, theme.ACCENT)
         _center(surface, label, width // 2, height // 2 - 90)
@@ -956,6 +957,36 @@ def draw_game(ui: UIContext, app: Any, dt: float) -> None:
     ui.toast(surface, app.notifications)
 
 
+def _local_team(app: Any, snapshot: dict[str, Any]) -> int | None:
+    """The team of the player behind this screen, if there is one."""
+    local_id = str(getattr(app, "local_id", "") or "")
+    for player in snapshot.get("pl", []) or []:
+        if isinstance(player, dict) and str(player.get("i", "")) == local_id:
+            try:
+                return int(player.get("tm", -1))
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+def elimination_reason(winner: Any, my_team: int | None,
+                       spectating: bool) -> str:
+    """Team-relative wording for the elimination line.
+
+    One screen is shared by every viewer, so "enemy team eliminated" may
+    only go to the winners — the losers are told their own team fell, and
+    spectators get the wiped team named outright.
+    """
+    if winner is None:
+        return t("result.reason_both_wiped")
+    if my_team is None or spectating:
+        return t("result.reason_team_wiped",
+                 team=t("game.score_a") if winner == 0 else t("game.score_b"))
+    if winner == my_team:
+        return t("result.reason_elimination")
+    return t("result.reason_eliminated_us")
+
+
 def draw_results(ui: UIContext, app: Any, dt: float) -> None:
     surface = app.screen
     width, height = surface.get_size()
@@ -966,7 +997,9 @@ def draw_results(ui: UIContext, app: Any, dt: float) -> None:
     else:
         ui.background()
     shade = pygame.Surface((width, height), pygame.SRCALPHA)
-    shade.fill((8, 10, 20, 185 if phase == "round_end" else 235))
+    # dark enough for the verdict to pop, light enough to still see the
+    # arena (or the menu grid) behind it
+    shade.fill((8, 10, 20, 135 if phase == "round_end" else 220))
     surface.blit(shade, (0, 0))
     result = snapshot.get("res") or {}
     winner = snapshot.get("mw") if phase == "game_over" else result.get("winner")
@@ -992,9 +1025,13 @@ def draw_results(ui: UIContext, app: Any, dt: float) -> None:
         # Round verdict: why this round ended.  The health comparison is
         # shown ONLY when the timeout actually decided the round — never for
         # eliminations, and never for the match (health only scores rounds).
-        reason_key = "result.reason_elimination" if result.get("reason") == "elimination" \
-            else "result.reason_timeout"
-        reason = app.assets.text(t(reason_key), "ui", 19, theme.MUTED)
+        if result.get("reason") == "elimination":
+            reason_text = elimination_reason(
+                result.get("winner"), _local_team(app, snapshot),
+                bool(getattr(app, "spectating", False)))
+        else:
+            reason_text = t("result.reason_timeout")
+        reason = app.assets.text(reason_text, "ui", 19, theme.MUTED)
         _center(surface, reason, width // 2, height // 2 - 22)
         if result.get("reason") != "elimination":
             health = result.get("health") or [0, 0]

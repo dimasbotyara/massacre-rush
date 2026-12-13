@@ -181,3 +181,90 @@ def test_static_layer_rebakes_per_map(headless_display) -> None:
     assert first is not None
     renderer.set_map(World(seed=778).to_dict())
     assert renderer.static is not first
+
+
+def test_elimination_reason_is_team_relative() -> None:
+    """One shared result screen must not call a wipe "the enemy team"
+    when it is the viewer's own team that fell (#6)."""
+    from massacre_rush.i18n import t
+    from massacre_rush.ui.screens import elimination_reason
+
+    won = elimination_reason(0, 0, False)
+    lost = elimination_reason(1, 0, False)
+    assert won == t("result.reason_elimination")
+    assert lost == t("result.reason_eliminated_us")
+    assert won != lost, "winners and losers must not share wording"
+    # team 1 hears the mirror image: winning still reads as a win
+    assert elimination_reason(1, 1, False) == t("result.reason_elimination")
+    # spectators get the wiped team named outright
+    assert elimination_reason(0, None, True) == t(
+        "result.reason_team_wiped", team=t("game.score_a"))
+    assert elimination_reason(1, 0, True) == t(
+        "result.reason_team_wiped", team=t("game.score_b"))
+    # both teams down in the same tick
+    assert elimination_reason(None, 0, False) == t("result.reason_both_wiped")
+
+
+def test_pause_veil_keeps_the_world_readable(headless_display) -> None:
+    """Pausing must dim the arena, not blackout it (#5)."""
+
+    from massacre_rush.app import App
+    from massacre_rush.network.protocol import decode_snapshot
+    from massacre_rush.ui import screens
+    from massacre_rush.world import World
+
+    app = App()
+    try:
+        app.renderer.set_map(World(seed=1234).to_dict())
+        app.snapshot = decode_snapshot({
+            "p": "fighting", "r": 1, "t": 110.0, "rt": 300.0, "sc": [1, 0],
+            "pl": [{"i": "local", "n": "Test", "tm": 0, "x": 400, "y": 400,
+                    "a": 0.0, "h": 80, "mh": 100, "s": 0, "al": 1, "k": 2,
+                    "d": 1, "as": 3, "dd": 245.5, "bt": 0,
+                    "dc": 0, "dm": 0, "f": [], "cn": 1}],
+            "b": [], "m": [], "o": [], "kf": [],
+            "z": {"x": 960, "y": 640, "r": 300, "a": 1,
+                  "s": 0, "d": 2, "t0": 105, "next": 150},
+        })
+        app.local_id = "local"
+        app.render_snapshot = app.snapshot
+
+        def mean_luma(paused: bool) -> float:
+            app.paused = paused
+            screens.draw_game(app.ui, app, 0.016)
+            surface = app.screen
+            total = 0.0
+            count = 0
+            for y in range(0, surface.get_height(), 16):
+                for x in range(0, surface.get_width(), 16):
+                    red, green, blue, _ = surface.get_at((x, y))
+                    total += (red + green + blue) / 3
+                    count += 1
+            return total / count
+
+        lit = mean_luma(False)
+        dim = mean_luma(True)
+        assert lit > 30, f"the arena frame itself must be lit ({lit:.0f})"
+        assert dim > 0.5 * lit, \
+            f"pause blacked out the world ({dim:.0f} vs {lit:.0f})"
+    finally:
+        app.paused = False
+        app.shutdown()
+
+
+def test_stopped_network_client_stays_silent() -> None:
+    """Leaving a room (or quitting) must not report our own exit as a
+    lost connection — that is what flashed the double notice (#3)."""
+    from massacre_rush.network.client import NetClient
+
+    client = NetClient()
+    client._on_disconnect()
+    kinds = []
+    while not client.queue.empty():
+        kinds.append(client.queue.get_nowait()[0])
+    assert kinds == ["disconnected"], "a live client still reports drops"
+
+    client._stop.set()          # exactly what disconnect() does first
+    client._on_disconnect()
+    client._on_connect_error("user left")
+    assert client.queue.empty(), "a deliberate shutdown must be silent"

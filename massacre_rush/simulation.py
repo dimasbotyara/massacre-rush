@@ -84,6 +84,7 @@ class Player:
     dash_dir: tuple[float, float] = (1.0, 0.0)
     invuln: float = 0.0
     drone_cd: float = 0.0
+    trap_cd: float = 0.0
     echo_queue: list[float] = field(default_factory=list)
 
     burn_time: float = 0.0
@@ -627,6 +628,22 @@ class Simulation:
                 mx += ux * 1.6
                 my += uy * 1.6
         mx, my = _unit(mx, my)
+        # Don't walk face-first into walls: probe ahead and turn towards the
+        # first open direction, preferring the bot's strafe side so it picks
+        # one way around instead of dithering left and right in place.
+        probe = PLAYER_RADIUS + 14.0
+        if self.world.collides(player.x + mx * probe, player.y + my * probe,
+                               PLAYER_RADIUS):
+            side = 1.0 if player.bot_strafe >= 0 else -1.0
+            for turn in (0.55, -0.55, 1.1, -1.1, 1.7, -1.7):
+                angle = turn * side
+                ux = mx * math.cos(angle) - my * math.sin(angle)
+                uy = mx * math.sin(angle) + my * math.cos(angle)
+                if not self.world.collides(player.x + ux * probe,
+                                           player.y + uy * probe,
+                                           PLAYER_RADIUS):
+                    mx, my = ux, uy
+                    break
         dash = (player.dash_cd <= 0 and target is not None
                 and 200 < math.hypot(target.x - player.x, target.y - player.y) < 460
                 and self.rng.random() < 0.035 * skill)
@@ -641,6 +658,7 @@ class Simulation:
         player.shoot_cd = max(0.0, player.shoot_cd - dt)
         player.dash_cd = max(0.0, player.dash_cd - dt)
         player.invuln = max(0.0, player.invuln - dt)
+        player.trap_cd = max(0.0, player.trap_cd - dt)
         player.combo_time = max(0.0, player.combo_time - dt)
         if player.combo_time <= 0:
             player.combo_target = ""
@@ -714,6 +732,13 @@ class Simulation:
         else:
             player.x, player.y = self.world.resolve(player.x, player.y, PLAYER_RADIUS,
                                                     vx * dt, vy * dt)
+
+        # traps are solid AND spiky: brushing against one hurts, on a short
+        # cadence so standing on it doesn't melt a full bar in one tick
+        if player.trap_cd <= 0 and self.world.touching_trap(
+                player.x, player.y, PLAYER_RADIUS):
+            player.trap_cd = 0.6
+            self.damage(player, 12.0, None, kind="trap")
 
         # shooting
         if inp.shoot and player.shoot_cd <= 0:
@@ -988,13 +1013,9 @@ class Simulation:
                 if not self.world.in_bounds(cx, cy):
                     continue
                 i = self.world.index(cx, cy)
-                if self.world.overlays[i] != "wall_damaged" \
-                        or not self.world.solid[i]:
+                if self.world.overlays[i] != "wall_damaged":
                     continue
-                left, top = cx * TILE_SIZE, cy * TILE_SIZE
-                nearest_x = max(left, min(x, left + TILE_SIZE))
-                nearest_y = max(top, min(y, top + TILE_SIZE))
-                if (x - nearest_x) ** 2 + (y - nearest_y) ** 2 >= radius * radius:
+                if not self.world.cell_hit(cx, cy, x, y, radius):
                     continue
                 self.world.overlays[i] = "wall_demolished"
                 self.world.solid[i] = False
@@ -1032,15 +1053,30 @@ class Simulation:
             nx = bullet.x + bullet.vx * dt
             ny = bullet.y + bullet.vy * dt
 
-            # walls — a shot crumbles a damaged wall and keeps flying
-            # through the hole it just opened; anything else still stops it
-            if self.world.collides(nx, ny, bullet.radius) \
-                    and not self._crumble_wall(nx, ny, bullet.radius):
+            # Pixel walls are thin bands — sample the whole flight path so a
+            # fast shot cannot jump over one in a single tick.  A damaged
+            # wall crumbles on contact and the shot flies through the hole.
+            impact: tuple[float, float] | None = None
+            travel = math.hypot(nx - bullet.x, ny - bullet.y)
+            steps = 1 if travel <= 16.0 else math.ceil(travel / 16.0)
+            for step in range(1, steps + 1):
+                px = bullet.x + (nx - bullet.x) * step / steps
+                py = bullet.y + (ny - bullet.y) * step / steps
+                if not self.world.collides(px, py, bullet.radius):
+                    continue
+                if self._crumble_wall(px, py, bullet.radius):
+                    continue          # hole punched — keep flying
+                impact = (px, py)
+                break
+            if impact is not None:
+                nx, ny = impact
                 if bullet.bounce > 0:
                     bullet.bounce -= 1
-                    if self.world.collides(bullet.x + bullet.vx * dt, bullet.y, bullet.radius):
+                    if self.world.collides(nx + bullet.vx * dt, ny,
+                                           bullet.radius):
                         bullet.vx = -bullet.vx
-                    if self.world.collides(bullet.x, bullet.y + bullet.vy * dt, bullet.radius):
+                    if self.world.collides(nx, ny + bullet.vy * dt,
+                                           bullet.radius):
                         bullet.vy = -bullet.vy
                     self.emit("ricochet", x=bullet.x, y=bullet.y)
                     remaining.append(bullet)
@@ -1052,7 +1088,7 @@ class Simulation:
                         child = self._spawn_bullet(
                             self.players[bullet.owner], base + delta,
                             damage_mult=0.55, kind="split",
-                            x=bullet.x, y=bullet.y,
+                            x=nx, y=ny,
                             flags=bullet.flags - {"split"},
                             bounce=0, ttl=bullet.ttl * 0.7,
                         ) if bullet.owner in self.players else None
@@ -1060,9 +1096,9 @@ class Simulation:
                             child.flags.discard("split")
                             child.split_done = True
                             child.damage = bullet.damage * 0.55
-                    self.emit("split", x=bullet.x, y=bullet.y)
+                    self.emit("split", x=nx, y=ny)
                     continue
-                self.emit("wall_hit", x=bullet.x, y=bullet.y)
+                self.emit("wall_hit", x=nx, y=ny)
                 continue
             bullet.x, bullet.y = nx, ny
 

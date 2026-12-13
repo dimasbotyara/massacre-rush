@@ -195,3 +195,25 @@ def test_wall_break_repaints_the_cell_and_a_fresh_map_restores_it(
     assert renderer.world.overlays[i] == "wall_damaged"
     assert renderer.world.solid[i]
     assert renderer.static_key is not None, "the fresh map must be rebaked"
+
+
+def test_drawn_ui_keeps_alpha(headless_display) -> None:
+    """Regression guard for the "black box" report: nothing may bake an
+    opaque background into the crosshair, character sprites or icons —
+    they must stay cut-outs over the game world."""
+    assets = AssetStore()
+
+    def assert_cut_out(surface: pygame.Surface, label: str) -> None:
+        width, height = surface.get_size()
+        corners = [surface.get_at(point) for point in
+                   ((0, 0), (width - 1, 0), (0, height - 1),
+                    (width - 1, height - 1))]
+        opaque_corners = sum(1 for color in corners if color.a > 0)
+        assert opaque_corners <= 2, f"{label} baked an opaque corner"
+        visible = pygame.mask.from_surface(surface).count()
+        assert visible < width * height * 0.75, \
+            f"{label} looks like a solid rectangle, not a drawing"
+
+    assert_cut_out(assets.crosshair(0, 34), "crosshair")
+    assert_cut_out(assets.character(0, 46), "character")
+    assert_cut_out(assets.icon("swords"), "icon")

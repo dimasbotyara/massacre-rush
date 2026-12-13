@@ -57,6 +57,18 @@ class NetClient:
     def _push(self, event: str, data: Any = None) -> None:
         self.queue.put((event, data if data is not None else {}))
 
+    def _on_disconnect(self) -> None:
+        """Socket dropped.  An intentional shutdown (leave room, quit) sets
+        ``_stop`` first — don't report our own exit as a lost connection."""
+        self.connected = False
+        if not self._stop.is_set():
+            self._push("disconnected", {})
+
+    def _on_connect_error(self, detail: str) -> None:
+        self.connecting = False
+        if not self._stop.is_set():
+            self._push("connect_error", {"detail": detail})
+
     def _register(self) -> None:
         sio = self.sio
 
@@ -79,13 +91,11 @@ class NetClient:
 
         @sio.event
         def disconnect() -> None:
-            self.connected = False
-            self._push("disconnected", {})
+            self._on_disconnect()
 
         @sio.event
         def connect_error(data: Any) -> None:
-            self.connecting = False
-            self._push("connect_error", {"detail": str(data)})
+            self._on_connect_error(str(data))
 
         @sio.on(Ev.WELCOME)
         def welcome(data: dict) -> None:
@@ -185,7 +195,7 @@ class NetClient:
             except Exception as exc:  # network errors surface through the queue
                 self.connecting = False
                 self.connected = False
-                self._push("connect_error", {"detail": str(exc)})
+                self._on_connect_error(str(exc))
 
         self._thread = threading.Thread(target=run, name="mr-client", daemon=True)
         self._thread.start()

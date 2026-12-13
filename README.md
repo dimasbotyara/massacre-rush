@@ -17,6 +17,7 @@ Built with **Python + pygame + Socket.IO**, using only the individual PNG files 
 | --- | --- |
 | ⚔️ **Modes** | 1v1, 1v2, 2v2 — rotationally symmetric arenas, fair spawns |
 | 🖍️ **Scribble-dungeon look** | White-paper arena straight out of `Sample.png` — hand-drawn Kenney tiles, walls and props, the 4 coloured character tokens, no tinting or recolouring |
+| 🎯 **Honest hitboxes** | Collision follows the pixels: the open lower half of a wall is walkable and bullets thread through it, and the spike traps are solid blocks that bite for **12 HP** when you press against them |
 | 🃏 **91 upgrades** | 6 categories, 4 rarities, stack limits, special flags (homing, chain lightning, orbital drones, explosive rounds, vampirism, second wind, …) |
 | 🎲 **Unique drafts** | Every player gets their own deterministic, non-overlapping random hand of 3 cards each round |
 | 🌟 **Solo bonus** | A team of one gets **+1 extra pick on every second round**: round 1 → 1 pick, round 2 → 2 picks, round 3 → 1, round 4 → 2 … |

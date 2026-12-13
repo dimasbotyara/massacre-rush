@@ -27,6 +27,7 @@ from .constants import (
     WORLD_COLS,
     WORLD_ROWS,
 )
+from .hitbox import circle_hits_mask, mask_runs
 
 # --- art vocabulary (names = files in the scribble pack root) ---------------
 # Flat, full-bleed ground textures — the only thing allowed on the floor
@@ -62,14 +63,18 @@ DECOR_ART = (
     "carpet", "planks", "puddle",
 )
 SOLID_PROPS = frozenset(PROP_ART) | frozenset(WALL_ART)
+# Spikes and hatch traps: solid blocks that also hurt on contact (see
+# Simulation).  Removing them from PASSABLE_ART puts them in AUTO_SOLID, so
+# the editor paints them solid by default too.
+TRAP_ART = frozenset(("trap", "trap_door", "trapdoor_round",
+                      "trapdoor_square", "wall_trap"))
 # overlays you can walk through even though they live in PROP/WALL groups.
 # ``wall_damaged`` is deliberately absent: it is a solid half-block until a
 # shot crumbles it into the passable ``wall_demolished`` (see Simulation).
 PASSABLE_ART = frozenset((
-    "door_open", "stairs_down", "stairs_down_detail", "trap", "trap_door",
-    "trapdoor_round", "trapdoor_square", "bridge_end",
+    "door_open", "stairs_down", "stairs_down_detail", "bridge_end",
     "arrow", "arrow_circle", "arrow_curve", "arrow_head",
-    "wall_edge", "wall_secret", "wall_trap", "wall_demolished",
+    "wall_edge", "wall_secret", "wall_demolished",
 ))
 AUTO_SOLID = SOLID_PROPS - PASSABLE_ART
 OVERLAY_ART = ("",) + WALL_ART + PROP_ART + DECOR_ART
@@ -156,8 +161,33 @@ class World:
                        self.frot[i], self.orot[i])
 
     # -- collision ---------------------------------------------------------
+    def _cell_blocks(self, cx: int, cy: int, x: float, y: float,
+                     radius: float) -> bool:
+        """True when the circle touches this cell's blocking pixels.
+
+        Cells that carry an art sprite are tested against its pixel mask —
+        a wall drawn as a band only blocks the band, so players and shots
+        use the gap the artist left open.  Cells without a known sprite
+        (empty solid tiles, unknown art) stay full blocks.
+        """
+        if not (0 <= cx < self.cols and 0 <= cy < self.rows):
+            return True  # outside the map is solid — never index() it
+        assert self.overlays is not None and self.orot is not None
+        i = self.index(cx, cy)
+        left, top = cx * TILE_SIZE, cy * TILE_SIZE
+        runs = mask_runs(self.overlays[i], self.orot[i])
+        if runs is not None:
+            return circle_hits_mask(runs, x, y, radius, left, top)
+        nearest_x = max(left, min(x, left + TILE_SIZE))
+        nearest_y = max(top, min(y, top + TILE_SIZE))
+        return (x - nearest_x) ** 2 + (y - nearest_y) ** 2 < radius * radius
+
     def collides(self, x: float, y: float, radius: float) -> bool:
-        """Circle vs. solid grid cells (out of bounds counts as solid)."""
+        """Circle vs. solid grid cells (out of bounds counts as solid).
+
+        Solid cells are tested through their sprite's pixel mask, so the
+        hitbox matches the drawing instead of the whole 64-px tile.
+        """
         min_cx = int((x - radius) // TILE_SIZE)
         max_cx = int((x + radius) // TILE_SIZE)
         min_cy = int((y - radius) // TILE_SIZE)
@@ -166,10 +196,38 @@ class World:
             for cx in range(min_cx, max_cx + 1):
                 if not self.is_solid(cx, cy):
                     continue
-                left, top = cx * TILE_SIZE, cy * TILE_SIZE
-                nearest_x = max(left, min(x, left + TILE_SIZE))
-                nearest_y = max(top, min(y, top + TILE_SIZE))
-                if (x - nearest_x) ** 2 + (y - nearest_y) ** 2 < radius * radius:
+                if self._cell_blocks(cx, cy, x, y, radius):
+                    return True
+        return False
+
+    def cell_hit(self, cx: int, cy: int, x: float, y: float,
+                 radius: float) -> bool:
+        """``collides`` narrowed to a single cell (wall crumbing uses this)."""
+        if not self.in_bounds(cx, cy) or not self.is_solid(cx, cy):
+            return False
+        return self._cell_blocks(cx, cy, x, y, radius)
+
+    def touching_trap(self, x: float, y: float, radius: float) -> bool:
+        """True when the circle presses against a solid trap's pixels.
+
+        ``resolve`` walks a circle up to a wall in 4-px steps, so 6 px of
+        slack keep contact registered however the step happened to land.
+        """
+        assert self.overlays is not None and self.solid is not None
+        slack = 6.0
+        reach = radius + slack
+        min_cx = int((x - reach) // TILE_SIZE)
+        max_cx = int((x + reach) // TILE_SIZE)
+        min_cy = int((y - reach) // TILE_SIZE)
+        max_cy = int((y + reach) // TILE_SIZE)
+        for cy in range(min_cy, max_cy + 1):
+            for cx in range(min_cx, max_cx + 1):
+                if not self.in_bounds(cx, cy):
+                    continue
+                i = self.index(cx, cy)
+                if self.overlays[i] not in TRAP_ART or not self.solid[i]:
+                    continue
+                if self._cell_blocks(cx, cy, x, y, reach):
                     return True
         return False
 

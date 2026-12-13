@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from massacre_rush.constants import DT, TEAM_A, TEAM_B, GameSettings, InputState
+from test_world import _grid_world
+
+from massacre_rush.constants import DT, PLAYER_RADIUS, TEAM_A, TEAM_B, GameSettings, InputState
 from massacre_rush.simulation import Simulation
 from massacre_rush.upgrades import BY_ID, apply_upgrade
 
@@ -314,6 +316,14 @@ def test_village_is_the_default_fixed_map() -> None:
     assert damaged, "the official map must have damaged walls"
     assert all(sim.world.solid[i] for i in damaged), \
         "damaged walls must be solid until shot"
+    # beds and traps are drawn objects too: they must block movement the
+    # same way (the old map listed plain beds as walk-through decor)
+    from massacre_rush.world import TRAP_ART
+    furniture = [i for i, name in enumerate(sim.world.overlays)
+                 if name in TRAP_ART | {"bed", "bed_luxurious"}]
+    assert furniture, "the village must keep its beds and traps"
+    assert all(sim.world.solid[i] for i in furniture), \
+        "every piece of furniture must be solid"
 
 
 def test_shot_crumbles_a_damaged_wall_and_the_next_round_restores_it() -> None:
@@ -329,7 +339,8 @@ def test_shot_crumbles_a_damaged_wall_and_the_next_round_restores_it() -> None:
     dirs = (((1, 0), 0.0), ((-1, 0), math.pi),
             ((0, 1), math.pi / 2), ((0, -1), -math.pi / 2))
     enemies = [p for p in sim.players.values() if p.team != TEAM_A]
-    shot: tuple[int, int, int, float] | None = None
+    shot: tuple[int, int, int, int, float] | None = None
+    aim = (0.0, 0.0)
     for i, name in enumerate(world.overlays):
         if name != "wall_damaged":
             continue
@@ -341,22 +352,49 @@ def test_shot_crumbles_a_damaged_wall_and_the_next_round_restores_it() -> None:
             continue
         for (dx, dy), angle in dirs:
             nx, ny = cx + dx, cy + dy
-            if 0 <= nx < world.cols and 0 <= ny < world.rows \
-                    and not world.solid[world.index(nx, ny)]:
-                shot = (cx, cy, i, angle)
-                break
+            rx, ry = cx - dx, cy - dy     # where the shot spawns
+            if not (0 <= nx < world.cols and 0 <= ny < world.rows
+                    and 0 <= rx < world.cols and 0 <= ry < world.rows):
+                continue
+            if world.solid[world.index(nx, ny)] or world.solid[world.index(rx, ry)]:
+                continue
+            # aim at the first opaque pixel along the flight line, so the
+            # shot really crosses the drawing instead of a texture hole
+            from massacre_rush.hitbox import overlay_mask
+            mask = overlay_mask(name, world.orot[i])
+            assert mask is not None
+            if dx == 1:
+                col = next(c for c in range(64)
+                           if any(mask[r * 64 + c] for r in range(64)))
+                row = next(r for r in range(64) if mask[r * 64 + col])
+            elif dx == -1:
+                col = next(c for c in range(63, -1, -1)
+                           if any(mask[r * 64 + c] for r in range(64)))
+                row = next(r for r in range(64) if mask[r * 64 + col])
+            elif dy == 1:
+                row = next(r for r in range(64)
+                           if any(mask[r * 64 + c] for c in range(64)))
+                col = next(c for c in range(64) if mask[row * 64 + c])
+            else:
+                row = next(r for r in range(63, -1, -1)
+                           if any(mask[r * 64 + c] for c in range(64)))
+                col = next(c for c in range(64) if mask[row * 64 + c])
+            shot = (cx, cy, i, dx or dy, angle)
+            # spawn behind the wall (opposite the free neighbour) on the
+            # flight line that crosses that first opaque pixel
+            aim = (cx * TILE_SIZE + col + 0.5 - dx * (TILE_SIZE / 2 + 8),
+                   cy * TILE_SIZE + row + 0.5 - dy * (TILE_SIZE / 2 + 8))
+            break
         if shot:
             break
     assert shot is not None, "the official map needs an approachable wall"
-    cx, cy, i, angle = shot
+    cx, cy, i, _, angle = shot
     assert world.solid[i], "a damaged wall must be solid before the shot"
 
     shooter = next(p for p in sim.players.values() if p.team == TEAM_A)
-    # spawn8 px inside the free neighbour cell, aimed at the wall
-    spawn_x = (cx + 0.5) * TILE_SIZE - math.cos(angle) * (TILE_SIZE / 2 + 8)
-    spawn_y = (cy + 0.5) * TILE_SIZE - math.sin(angle) * (TILE_SIZE / 2 + 8)
-    bullet = sim._spawn_bullet(shooter, angle, x=spawn_x, y=spawn_y, ttl=2.0)
+    bullet = sim._spawn_bullet(shooter, angle, x=aim[0], y=aim[1], ttl=2.0)
     assert bullet is not None
+    spawn_x, spawn_y = aim
     for _ in range(60):
         sim.step()
         if world.overlays[i] == "wall_demolished":
@@ -455,3 +493,79 @@ def test_fixed_mode_falls_back_to_the_generator_without_a_bundle(
     finish_draft(sim)
     assert sim.world.floors == World(seed=0, fixed=True).floors, \
         "no bundled map -> the procedural village keeps the game playable"
+
+
+def test_trap_contact_damage_and_cooldown() -> None:
+    sim = make_sim(rounds=1)
+    finish_draft(sim)
+    sim.world = _grid_world({(3, 3): ("trap", True, 0)}, cols=8, rows=8)
+    victim = next(p for p in sim.players.values() if p.team == TEAM_A)
+    foe = next(p for p in sim.players.values() if p.team == TEAM_B)
+    foe.x, foe.y = 7 * 64 + 32, 7 * 64 + 32    # a spectator far from trouble
+    victim.alive, victim.hp, victim.trap_cd = True, victim.max_hp, 0.0
+    victim.x, victim.y = 3 * 64 + 32, 3 * 64 + 53 + 19   # against the spikes
+
+    hp = victim.hp
+    sim.step()
+    assert victim.hp == hp - 12.0, "standing on a trap must hurt"
+    assert victim.trap_cd > 0.0, "the cooldown must be armed"
+    assert any(e["t"] == "hit" for e in sim.events), "the hit needs feedback"
+    sim.step()
+    assert victim.hp == hp - 12.0, "the cooldown must suppress repeats"
+    for _ in range(21):          # 0.7 s > the 0.6 s cooldown
+        sim.step()
+    assert victim.hp == hp - 24.0, "after the cooldown it hurts again"
+
+
+def test_bots_steer_around_a_wall() -> None:
+    from massacre_rush.simulation import Player
+
+    # a full-height wall column between the bot and its prey
+    cells = {(10, cy): ("wall", True, 0) for cy in range(10)}
+    world = _grid_world(cells, cols=16, rows=10)
+    sim = make_sim(rounds=1)
+    finish_draft(sim)
+    sim.world = world
+    prey = next(p for p in sim.players.values() if p.team == TEAM_A)
+    prey.x, prey.y = 15 * 64 + 34, 100     # right of the wall, 380 px away
+    bot = Player(id="bot", name="Bot", team=TEAM_B, is_bot=True,
+                 bot_skill=0.84, x=610.0, y=100.0)
+    sim.players = {"prey": prey, "bot": bot}
+
+    # walking straight in would shove the bot into the drawn band
+    assert world.collides(bot.x + 33, bot.y, PLAYER_RADIUS), \
+        "the setup must put the wall inside the probe distance"
+    sim._bot_input(bot, 1 / 30)
+    inp = bot.inp
+    assert not world.collides(bot.x + inp.mx * 33, bot.y + inp.my * 33,
+                              PLAYER_RADIUS), "the chosen way must be open"
+    assert abs(inp.mx - 1.0) > 0.05 or abs(inp.my) > 0.05, \
+        "the bot must turn instead of walking straight at the wall"
+
+
+def test_bullets_pass_through_the_open_gap_of_a_wall() -> None:
+    world = _grid_world({(4, 4): ("wall", True, 0)}, cols=16, rows=10)
+    sim = make_sim(rounds=1)
+    finish_draft(sim)
+    sim.world = world
+    shooter = next(p for p in sim.players.values() if p.team == TEAM_A)
+    # keep the foe in the match — an empty team would end the round at once
+    # straight at the empty lower half of the tile (below row 23) ...
+    through = sim._spawn_bullet(shooter, 0.0, x=2 * 64, y=4 * 64 + 50,
+                                ttl=2.0)
+    # ... and straight at the drawn band (rows 0-23)
+    blocked = sim._spawn_bullet(shooter, 0.0, x=2 * 64, y=4 * 64 + 10,
+                                ttl=2.0)
+    assert through is not None and blocked is not None
+
+    saw_hit = False
+    for _ in range(40):
+        sim.step()
+        if any(e["t"] == "wall_hit" for e in sim.events):
+            saw_hit = True
+    assert saw_hit, "the shot at the drawn band must impact"
+    assert all(b.id != blocked.id for b in sim.bullets), \
+        "the band must stop the shot"
+    assert through.x > 5 * 64, \
+        "the shot aimed at the artist's gap must fly through"
+    assert through.ttl > 0.0, "and keep its remaining flight time"

@@ -97,3 +97,63 @@ def test_damaged_walls_are_solid_until_a_shot_crumbs_them() -> None:
     assert "wall_damaged" not in PASSABLE_ART, "it only crumbles when shot"
     assert "wall_demolished" in PASSABLE_ART, "the hole must be walkable"
     assert "wall_demolished" not in AUTO_SOLID, "the crumbled wall stays open"
+
+
+def _grid_world(cells: dict[tuple[int, int], tuple[str, bool, int]],
+                cols: int = 6, rows: int = 6) -> World:
+    """A tiny map: open tiles with a few hand-placed overlay cells."""
+    size = cols * rows
+    overlays = [""] * size
+    solid = [False] * size
+    orot = [0] * size
+    for (cx, cy), (name, is_solid, rot) in cells.items():
+        i = cy * cols + cx
+        overlays[i] = name
+        solid[i] = is_solid
+        orot[i] = rot
+    world = World.from_map_data({"cols": cols, "rows": rows,
+                                 "floors": ["tiles"] * size,
+                                 "overlays": overlays, "solid": solid,
+                                 "orot": orot})
+    assert world is not None
+    return world
+
+
+def test_wall_hitbox_follows_the_visible_band() -> None:
+    """The wall sprite covers only the top third of its tile, so the
+    hitbox must too — no colliding with the empty air below the drawing."""
+    from massacre_rush.constants import TILE_SIZE
+
+    world = _grid_world(cells={(2, 2): ("wall", True, 0)})
+    left, top = 2 * TILE_SIZE, 2 * TILE_SIZE
+    assert world.collides(left + 32, top + 8, 4), "inside the drawn band"
+    assert not world.collides(left + 32, top + 50, 4), \
+        "the empty part of the tile must stay open"
+
+    # a rotated wall turns the band with it (90° counter-clockwise -> left)
+    turned = _grid_world(cells={(2, 2): ("wall", True, 1)})
+    assert turned.collides(left + 8, top + 32, 4)
+    assert not turned.collides(left + 50, top + 32, 4)
+
+    # solid cells without art (or unknown art) remain full blocks
+    blank = _grid_world(cells={(2, 2): ("", True, 0)})
+    assert blank.collides(left + 32, top + 50, 4)
+
+
+def test_traps_are_solid_and_touching_one_is_registered() -> None:
+    from massacre_rush.constants import TILE_SIZE
+    from massacre_rush.world import AUTO_SOLID, PASSABLE_ART, TRAP_ART
+
+    assert TRAP_ART <= AUTO_SOLID, "traps must be solid by default"
+    assert not (TRAP_ART & PASSABLE_ART), "no trap may stay walk-through"
+
+    world = _grid_world(cells={(2, 2): ("trap", True, 0)})
+    left, top = 2 * TILE_SIZE, 2 * TILE_SIZE
+    # parked tangent to the spikes, exactly like resolve() leaves you
+    touching = (left + 32, top + 53 + 19)
+    assert world.touching_trap(*touching, 19)
+    assert not world.touching_trap(left + 32, top + 53 + 60, 19), \
+        "standing away from the trap must not register"
+    # a trap the editor toggled to non-solid is harmless decoration
+    loose = _grid_world(cells={(2, 2): ("trap", False, 0)})
+    assert not loose.touching_trap(*touching, 19)
