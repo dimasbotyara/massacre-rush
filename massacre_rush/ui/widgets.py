@@ -25,6 +25,10 @@ class UIContext:
     def __init__(self, assets: AssetStore, config: AppConfig) -> None:
         self.assets = assets
         self.config = config
+        # The surface screens currently draw into (App's offscreen frame).
+        # background() must paint it, not the window — otherwise the frame
+        # is never cleared and every screen piles up on top of the last.
+        self._target: pygame.Surface | None = None
         self.mouse: tuple[int, int] = (0, 0)
         self.click = False
         self.click_pos: tuple[int, int] = (-1, -1)
@@ -309,11 +313,15 @@ class UIContext:
         return value, focused
 
     # -- decorations -------------------------------------------------------
+    def set_target(self, surface: pygame.Surface | None) -> None:
+        """Tell the UI which surface the current frame is drawn into."""
+        self._target = surface
+
     def background(self, surface: pygame.Surface | None = None,
                    title: str = "") -> None:
         if isinstance(surface, str):       # allow ui.background("Title")
             title, surface = surface, None
-        surface = surface or pygame.display.get_surface()
+        surface = surface or self._target or pygame.display.get_surface()
         width, height = surface.get_size()
         surface.fill(theme.BG)
         # faint pixel grid

@@ -615,6 +615,7 @@ class App:
             self._frame = pygame.Surface(size)
         self._window = self.screen
         self.screen = self._frame
+        self.ui.set_target(self._frame)
 
     def _present_frame(self) -> None:
         """Copy the offscreen frame into the window in one opaque blit."""
