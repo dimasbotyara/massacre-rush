@@ -63,6 +63,8 @@ class UIContext:
         if self._hover_rect is not None and not self._hover_rect.collidepoint(self.mouse):
             self._hover_id = None
             self._hover_rect = None
+        wheel_up_down = 0     # pygame 1 style: buttons 4 / 5
+        wheel_modern = 0      # pygame 2: MOUSEWHEEL with a signed y
         for event in events:
             if event.type == pygame.MOUSEMOTION:
                 self.mouse = event.pos
@@ -75,9 +77,11 @@ class UIContext:
                     self.right_click = True
                     self.right_held = True
                 elif event.button == 4:
-                    self.wheel = 1
+                    wheel_up_down += 1
                 elif event.button == 5:
-                    self.wheel = -1
+                    wheel_up_down -= 1
+            elif event.type == pygame.MOUSEWHEEL:
+                wheel_modern += int(event.y)
             elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
                 self.pressed = False
             elif event.type == pygame.KEYDOWN:
@@ -92,6 +96,10 @@ class UIContext:
                     self.typed.append("\x7f")
                 elif event.unicode and event.unicode.isprintable():
                     self.typed.append(event.unicode)
+        # pygame 2 posts BOTH a MOUSEWHEEL and the legacy 4/5 buttons for a
+        # single physical notch — prefer the modern event so one flick of the
+        # wheel is never counted twice, and fall back to buttons 4/5 otherwise.
+        self.wheel = wheel_modern or wheel_up_down
 
     def pressed_key(self, key: int) -> bool:
         return any(event.key == key for event in self.keys)

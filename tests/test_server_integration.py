@@ -175,7 +175,7 @@ def test_host_custom_file_map_streams_to_everyone(server, tmp_path,
 
     monkeypatch.setenv("MASSACRE_RUSH_CONFIG_DIR", str(tmp_path))
     world = World(seed=0, fixed=True)
-    world.floors = ["carpet"] * len(world.floors)  # unmistakable marker
+    world.floors = ["grass"] * len(world.floors)  # unmistakable marker
     mapstore.save_map("party", world.to_map_data("party"))
 
     port, _ = server
@@ -211,8 +211,8 @@ def test_host_custom_file_map_streams_to_everyone(server, tmp_path,
                     lambda: host_rec.has(Ev.GAME_MAP)
                     and guest_rec.has(Ev.GAME_MAP)), "map not streamed"
     payload = guest_rec.latest(Ev.GAME_MAP)
-    carpet_idx = FLOOR_ART.index("carpet")
-    assert all(value // 4 == carpet_idx for value in payload["f"]), \
+    grass_idx = FLOOR_ART.index("grass")
+    assert all(value // 4 == grass_idx for value in payload["f"]), \
         "the guest must be playing the host's custom map"
 
     for client in (host, guest):

@@ -323,12 +323,26 @@ def draw_editor(ui: UIContext, app: Any) -> None:
     def sx(x: float) -> int:
         return int(x * scale)
 
+    # One sprite lookup for both the canvas and the palette previews, so the
+    # sidebar thumbnails show the exact piece (and rotation) the brush paints.
+    sprite_cache: dict[tuple[str, int, int], pygame.Surface] = {}
+
+    def sprite(art: str, rot: int, px: int) -> pygame.Surface:
+        key = (art, rot, px)
+        if key not in sprite_cache:
+            base = (ui.assets.tile(art, px) if art in FLOOR_ART
+                    else ui.assets.image("tiles", art, px))
+            sprite_cache[key] = (pygame.transform.rotate(base, rot * 90)
+                                 if rot else base)
+        return sprite_cache[key]
+
     ui.background()
 
     if ui.escape and not ui.focus:
         app.set_screen("menu")
         return
-    if ui.pressed_key(pygame.K_r):
+    # typing "r" into the map-name box must not spin the brush
+    if ui.pressed_key(pygame.K_r) and not ui.focus:
         state.rotation = (state.rotation + 1) & 3
 
     # -- top bar ----------------------------------------------------------
@@ -471,10 +485,12 @@ def draw_editor(ui: UIContext, app: Any) -> None:
                            panel.bottom - sx(72) - (panel.y + sx(142)))
         rows_n = (len(items) + cols_n - 1) // cols_n
         max_scroll = max(0, rows_n * cell_h - grid.height)
-        if grid.collidepoint(ui.mouse) and ui.wheel:
-            state.palette_scroll = max(0, min(max_scroll,
-                                              state.palette_scroll
-                                              - ui.wheel * cell_h))
+        # the whole palette panel scrolls, not just the cell grid, so the
+        # wheel keeps working near the edges; clamp every frame because the
+        # list length changes with the active layer
+        if panel.collidepoint(ui.mouse) and ui.wheel and not state.show_load:
+            state.palette_scroll -= ui.wheel * cell_h
+        state.palette_scroll = max(0, min(max_scroll, state.palette_scroll))
         surface.set_clip(grid)
         for n, art in enumerate(items):
             gx, gy = n % cols_n, n // cols_n
@@ -487,10 +503,9 @@ def draw_editor(ui: UIContext, app: Any) -> None:
                      else theme.PANEL,
                      theme.ACCENT if selected else theme.BORDER, radius=7)
             try:
-                if state.layer == "floor":
-                    icon_img = ui.assets.tile(art, sx(30))
-                else:
-                    icon_img = ui.assets.image("tiles", art, sx(30))
+                # preview the piece exactly as the brush will paint it —
+                # same art and the current turn rotation
+                icon_img = sprite(art, state.rotation, sx(30))
             except Exception:
                 icon_img = None
             if icon_img is not None:
@@ -505,6 +520,21 @@ def draw_editor(ui: UIContext, app: Any) -> None:
                 if state.layer == "object":
                     state.solid_brush = art in AUTO_SOLID
         surface.set_clip(None)
+
+        # scrollbar so it is obvious there is more palette below
+        if max_scroll > 0:
+            track = pygame.Rect(grid.right + sx(1), grid.y + sx(2),
+                                sx(4), grid.height - sx(4))
+            content = rows_n * cell_h
+            thumb_h = max(sx(24), track.height * grid.height // content)
+            thumb_y = (track.y + (track.height - thumb_h)
+                       * state.palette_scroll // max_scroll)
+            pygame.draw.rect(surface, theme.BORDER, track, border_radius=3)
+            pygame.draw.rect(surface,
+                             theme.ACCENT if track.collidepoint(ui.mouse)
+                             else theme.MUTED,
+                             pygame.Rect(track.x, thumb_y, track.width, thumb_h),
+                             border_radius=3)
 
     # brush tools at the bottom of the palette
     tools_y = panel.bottom - sx(64)
@@ -530,16 +560,6 @@ def draw_editor(ui: UIContext, app: Any) -> None:
                               canvas.w + sx(6), canvas.h + sx(6))
     ui.panel(surface, canvas_rect, PAPER, INK, radius=4)
     surface.fill(PAPER, canvas)
-    sprite_cache: dict[tuple[str, int, int], pygame.Surface] = {}
-
-    def sprite(art: str, rot: int, px: int) -> pygame.Surface:
-        key = (art, rot, px)
-        if key not in sprite_cache:
-            base = (ui.assets.tile(art, px) if art in FLOOR_ART
-                    else ui.assets.image("tiles", art, px))
-            sprite_cache[key] = (pygame.transform.rotate(base, rot * 90)
-                                 if rot else base)
-        return sprite_cache[key]
 
     for cy in range(state.rows):
         for cx in range(state.cols):

@@ -300,7 +300,8 @@ def test_village_is_the_default_fixed_map() -> None:
     assert any(name == "grass" for name in floors), "grass field must exist"
     assert any(name == "floor_path" for name in floors), "streets must exist"
     assert any(name == "wood" for name in floors), "house floors must exist"
-    assert any(name == "carpet" for name in floors), "house carpets must exist"
+    assert any(name == "carpet" for name in sim.world.overlays), \
+        "house rugs must exist as objects"
     assert any(name == "bridge" for name in sim.world.overlays), "the bridge"
     assert any(name == "" for name in sim.world.overlays), "walls missing"
     assert sum(1 for s in sim.world.solid if s) > 100, "solid props missing"

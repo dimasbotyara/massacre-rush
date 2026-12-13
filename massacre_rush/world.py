@@ -29,10 +29,14 @@ from .constants import (
 )
 
 # --- art vocabulary (names = files in the scribble pack root) ---------------
+# Flat, full-bleed ground textures — the only thing allowed on the floor
+# layer.  Object-like pieces that carry their own shadow (planks, carpet,
+# puddle) belong to DECOR_ART; the pack ships their flat twins (floor_planks,
+# floor_puddle) which are what belongs here instead.
 FLOOR_ART = (
     "tile", "tiles", "tiles_center", "tiles_corner", "tiles_cracked",
-    "tiles_decorative", "wood", "planks", "carpet", "grass", "water",
-    "puddle", "floor_path", "floor_path_crossing", "floor_door_open",
+    "tiles_decorative", "wood", "floor_planks", "grass", "water",
+    "floor_puddle", "floor_path", "floor_path_crossing", "floor_door_open",
     "floor_arrow_head", "floor_path_curve", "floor_arrow", "floor_arrow_circle",
     "floor_arrow_curve", "floor_track", "floor_track_crossing",
     "floor_track_curve", "floor_track_cart", "floor_trap",
@@ -54,6 +58,8 @@ PROP_ART = (
 DECOR_ART = (
     "campfire", "plants", "bridge", "doorway", "dragon", "bridge_end",
     "arrow", "arrow_circle", "arrow_curve", "arrow_head",
+    # ground clutter you lay ON a floor — never auto-solid, you walk over it
+    "carpet", "planks", "puddle",
 )
 SOLID_PROPS = frozenset(PROP_ART) | frozenset(WALL_ART)
 # overlays you can walk through even though they live in PROP/WALL groups
@@ -350,11 +356,22 @@ class World:
             spawn = [0] * size
         floor_ok = {name for name in FLOOR_ART}
         overlay_ok = {name for name in OVERLAY_ART}
-        floors = [name if name in floor_ok else "tiles" for name in floors]
         overlays = [name if name in overlay_ok else "" for name in overlays]
+        solid = [bool(v) for v in solid]
+        # Older maps painted object art (carpet/planks/puddle) on the floor
+        # layer; re-home those cells on the object layer instead of silently
+        # wiping them to plain tiles.
+        for i, name in enumerate(floors):
+            if name in floor_ok:
+                continue
+            if name in overlay_ok and not overlays[i]:
+                overlays[i] = name
+                orot[i] = frot[i]
+                solid[i] = solid[i] or name in AUTO_SOLID
+            floors[i] = "tiles"
         return cls(seed=0, cols=cols, rows=rows, fixed=True,
                    floors=floors, overlays=overlays,
-                   solid=[bool(v) for v in solid], frot=frot, orot=orot,
+                   solid=solid, frot=frot, orot=orot,
                    spawns=spawn)
 
 
@@ -455,12 +472,13 @@ def generate_grid(seed: int, cols: int = WORLD_COLS,
         for cy in range(hy + 1, hy + hh - 1):
             put(hx, cy, overlay="wall", orot_=1, solid_=True)
             put(hx + hw - 1, cy, overlay="wall", orot_=1, solid_=True)
-        # interior: wooden floor with a rug down the middle
+        # interior: wooden floor with a rug down the middle (the rug is an
+        # object laid on top of the wood, so it lives on the overlay layer)
         for cy in range(hy + 1, hy + hh - 1):
             for cx in range(hx + 1, hx + hw - 1):
                 put(cx, cy, floor="wood")
         for cx in (door_x - 1, door_x, door_x + 1):
-            put(cx, hy + 2, floor="carpet")
+            put(cx, hy + 2, overlay="carpet")
         # furniture against the walls (solid cover)
         if variant == 0:
             pieces = (("bed", hx + 1, hy + 1), ("chest", hx + 5, hy + 1),
@@ -481,9 +499,10 @@ def generate_grid(seed: int, cols: int = WORLD_COLS,
     house(6, 1, 0)                 # top-left; put() mirrors it to bottom-right
     house(cols - 6 - 7, 1, 1)      # top-right; mirrored to bottom-left
 
-    # 5. Plaza: campfires on rugs flank the central crossing.
+    # 5. Plaza: campfires flank the central crossing.  A rug would need the
+    #    overlay slot the campfire itself occupies, so the plaza floor shows.
     for cx in (cols // 2 - 2, cols // 2 + 1):
-        put(cx, s1 - 1, floor="carpet", overlay="campfire", solid_=False)
+        put(cx, s1 - 1, overlay="campfire", solid_=False)
 
     # 6. Trees with plants along the lanes and between the houses.
     for cx, cy in ((5, 3), (5, 16), (cols // 2 - 2, 2), (cols // 2 + 1, 2)):
@@ -496,11 +515,11 @@ def generate_grid(seed: int, cols: int = WORLD_COLS,
         put(cx, cy, floor="water", overlay="", solid_=False)
     for cx in (cols - 5, cols - 4):
         put(cx, 3, overlay="bridge", solid_=False)
-    put(cols - 4, 4, floor="puddle")
+    put(cols - 4, 4, overlay="puddle")     # object left on the stones
 
     # 8. Loose planks and direction arrows near the spawn wings.
     for cx, cy in ((6, s1 - 1), (cols - 7, s1 - 1)):
-        put(cx, cy, floor="planks")
+        put(cx, cy, overlay="planks")
     put(1, s1 - 2, floor="floor_arrow_head", frot_=3)   # points at the centre
     put(1, s2 + 2, floor="floor_arrow_head", frot_=3)
 
@@ -607,12 +626,13 @@ def generate_fixed_grid(seed: int, cols: int = WORLD_COLS,
         for cy in range(hy + 1, hy + hh - 1):
             put(hx, cy, overlay="wall", orot_=1, solid_=True)
             put(hx + hw - 1, cy, overlay="wall", orot_=1, solid_=True)
-        # interior: wooden floor with a rug down the middle
+        # interior: wooden floor with a rug down the middle (the rug is an
+        # object laid on top of the wood, so it lives on the overlay layer)
         for cy in range(hy + 1, hy + hh - 1):
             for cx in range(hx + 1, hx + hw - 1):
                 put(cx, cy, floor="wood")
         for cx in (door_x - 1, door_x, door_x + 1):
-            put(cx, hy + 2, floor="carpet")
+            put(cx, hy + 2, overlay="carpet")
         # furniture against the walls (solid cover)
         for art, cx, cy in (("bed", hx + 1, hy + 1), ("chest", hx + 5, hy + 1),
                             ("barrels", hx + 1, hy + 3),

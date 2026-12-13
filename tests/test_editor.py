@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pygame
+
 from massacre_rush.ui.editor import _blank_grid
 
 # the blank canvas is white paper ("tile"), never the stone texture
@@ -136,12 +138,12 @@ def test_fill_respects_existing_boundaries() -> None:
     state.layer, state.brush = "floor", "wood"
     for cy in range(8):
         state.paint(6, cy)      # a full vertical barrier of wood floors
-    state.brush = "carpet"
+    state.brush = "grass"
     state.fill(3, 3)
-    assert state.floors[state.index(3, 3)] == "carpet"
-    assert state.floors[state.index(5, 3)] == "carpet"
+    assert state.floors[state.index(3, 3)] == "grass"
+    assert state.floors[state.index(5, 3)] == "grass"
     assert state.floors[state.index(6, 3)] == "wood"
-    assert state.floors[state.index(8, 3)] != "carpet"
+    assert state.floors[state.index(8, 3)] != "grass"
 
 
 def test_rect_outline_and_filled() -> None:
@@ -155,10 +157,10 @@ def test_rect_outline_and_filled() -> None:
     assert state.floors[state.index(3, 3)] == BLANK_FLOOR, "inside stays blank"
 
     state.rect_filled = True
-    state.brush = "carpet"
+    state.brush = "grass"
     state.drag_start, state.drag_end = (2, 2), (5, 4)
     state.apply_rect()
-    assert state.floors[state.index(3, 3)] == "carpet"
+    assert state.floors[state.index(3, 3)] == "grass"
     assert state.floors[state.index(6, 4)] == BLANK_FLOOR
 
 
@@ -213,3 +215,110 @@ def test_new_palette_art_names_exist_as_files() -> None:
     missing = [name for name in (*FLOOR_ART, *OVERLAY_ART[1:])
                if not (pack / f"{name}.png").is_file()]
     assert not missing, f"missing art: {missing}"
+
+
+# -- palette classification ------------------------------------------------
+
+def test_rugs_and_ground_clutter_are_objects_not_floors() -> None:
+    """carpet/planks/puddle used to sit on the floor palette by mistake."""
+    from massacre_rush.world import DECOR_ART, FLOOR_ART, OVERLAY_ART
+
+    for name in ("carpet", "planks", "puddle"):
+        assert name not in FLOOR_ART, f"{name} is an object, not a floor"
+        assert name in DECOR_ART
+        assert name in OVERLAY_ART
+    # the pack's flat twins keep a plank/puddle *floor* available
+    assert "floor_planks" in FLOOR_ART
+    assert "floor_puddle" in FLOOR_ART
+
+
+def test_no_floor_palette_entry_is_an_object_style_sprite() -> None:
+    """The pack ships ``name.png`` (object) next to ``floor_name.png`` (flat).
+
+    A FLOOR_ART entry must never have that object twin — otherwise the
+    shadowed object variant is what ends up painted on the ground.
+    """
+    from pathlib import Path
+
+    from massacre_rush.world import FLOOR_ART
+
+    pack = Path("assets/kenney_scribble-dungeons/PNG/Default (64px)")
+    stems = {path.stem for path in pack.glob("*.png")}
+    offenders = [name for name in FLOOR_ART if f"floor_{name}" in stems]
+    assert not offenders, f"object sprites on the floor layer: {offenders}"
+
+
+# -- palette scrolling and previews ---------------------------------------
+
+GRID = pygame.Rect(24, 214, 272, 418)  # the art grid at the base 1280x720
+
+
+class _FakeApp:
+    """The bits of the app ``draw_editor`` touches."""
+
+    def __init__(self, surface: pygame.Surface) -> None:
+        from massacre_rush.render.assets import AssetStore
+
+        self.screen = surface
+        self.assets = AssetStore()
+        self.notifications: list = []
+        self.editor = None
+        self.screen_name = "editor"
+
+    def set_screen(self, name: str) -> None:
+        self.screen_name = name
+
+
+def _render(rotation: int = 0, *, wheel: int = 0,
+            mouse: tuple[int, int] = (0, 0),
+            layer: str = "floor") -> tuple[pygame.Surface, "object"]:
+    """Draw one editor frame; returns the screen and the app (with state)."""
+    from massacre_rush.config import AppConfig
+    from massacre_rush.ui.editor import _blank_grid, draw_editor
+    from massacre_rush.ui.widgets import UIContext
+
+    app = _FakeApp(pygame.display.get_surface())
+    state = _blank_grid(30, 20)
+    state.layer, state.brush, state.rotation = layer, "tile", rotation
+    app.editor = state
+    ui = UIContext(app.assets, AppConfig())
+    events = []
+    if wheel:
+        events.append(pygame.event.Event(pygame.MOUSEWHEEL,
+                                         {"x": 0, "y": wheel}))
+    ui.begin(events, 1 / 60)
+    ui.mouse = mouse
+    draw_editor(ui, app)
+    return app.screen, app
+
+
+def test_palette_previews_turn_with_the_brush(headless_display) -> None:
+    # both frames land on the same display surface, so snapshot each crop
+    # right after its own render
+    screen, _ = _render(rotation=0)
+    plain = screen.subsurface(GRID).copy()
+    screen, _ = _render(rotation=1)
+    turned = screen.subsurface(GRID).copy()
+    assert pygame.image.tostring(plain, "RGB") != pygame.image.tostring(turned, "RGB"), \
+        "the sidebar previews must rotate with the Turn button"
+
+
+def test_mouse_wheel_scrolls_the_palette(headless_display) -> None:
+    # (150, 400) sits on the palette panel, inside the cell grid
+    _, app = _render(wheel=-1, mouse=(150, 400))
+    assert app.editor.palette_scroll == 58, "one notch = one row down"
+
+
+def test_palette_scroll_stays_inside_the_list(headless_display) -> None:
+    _, app = _render(wheel=-100, mouse=(150, 400))
+    # 27 floor tiles = 9 rows * 58px, the grid shows 418px of that
+    assert app.editor.palette_scroll == 9 * 58 - 418
+
+
+def test_palette_scroll_never_leaks_between_layers(headless_display) -> None:
+    _, app = _render(wheel=-100, mouse=(150, 400), layer="object")
+    scrolled = app.editor.palette_scroll
+    assert scrolled > 0, "the long object list must scroll"
+    _, app = _render(mouse=(150, 400), layer="floor")
+    # switching back to the short floor list clamps the stale offset
+    assert app.editor.palette_scroll <= 9 * 58 - 418
