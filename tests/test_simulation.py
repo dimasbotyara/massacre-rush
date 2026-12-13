@@ -354,3 +354,35 @@ def test_small_custom_map_is_playable(tmp_path, monkeypatch) -> None:
         for x, y in sim.world.spawn_points(team, 2):
             assert 0 < x < sim.world.width_px
             assert 0 < y < sim.world.height_px
+
+
+def test_fixed_mode_plays_the_bundled_official_map(tmp_path, monkeypatch) -> None:
+    """Swapping the file in assets/maps swaps the game's default map."""
+    import json
+
+    from massacre_rush import mapstore
+    from massacre_rush.world import World
+
+    bundle = tmp_path / "official"
+    bundle.mkdir()
+    world = World(seed=0, fixed=True)
+    world.floors = ["grass"] * len(world.floors)   # unmistakable marker
+    (bundle / "party map.json").write_text(
+        json.dumps(world.to_map_data("party map")), encoding="utf-8")
+    monkeypatch.setattr(mapstore, "official_maps_dir", lambda: bundle)
+
+    sim = make_sim(rounds=1)
+    finish_draft(sim)
+    assert all(name == "grass" for name in sim.world.floors)
+
+
+def test_fixed_mode_falls_back_to_the_generator_without_a_bundle(
+        tmp_path, monkeypatch) -> None:
+    from massacre_rush import mapstore
+    from massacre_rush.world import World
+
+    monkeypatch.setattr(mapstore, "official_maps_dir", lambda: tmp_path)
+    sim = make_sim(rounds=1)
+    finish_draft(sim)
+    assert sim.world.floors == World(seed=0, fixed=True).floors, \
+        "no bundled map -> the procedural village keeps the game playable"

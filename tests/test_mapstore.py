@@ -72,3 +72,36 @@ def test_save_load_and_official_village(tmp_path, monkeypatch) -> None:
 def test_map_slug_strips_path_characters() -> None:
     assert mapstore.map_slug("a/b\\c:d") == "abcd"
     assert mapstore.map_slug("...") == ""
+
+
+def test_default_map_is_the_bundled_official_one(tmp_path, monkeypatch) -> None:
+    """map_mode="fixed" plays whatever official map ships in assets/maps."""
+    from massacre_rush import mapstore
+
+    official, _ = mapstore.list_maps()
+    assert official, "the game ships an official map"
+    assert mapstore.default_map_name() == official[0]
+    world = mapstore.default_map_world()
+    assert world is not None and world.cols > 0
+
+    # an empty bundle has no default — the caller falls back to the generator
+    monkeypatch.setattr(mapstore, "official_maps_dir", lambda: tmp_path)
+    assert mapstore.default_map_name() is None
+    assert mapstore.default_map_world() is None
+
+
+def test_build_bundles_the_official_maps() -> None:
+    """A packaged build must ship assets/maps or the default map vanishes."""
+    import ast
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1] / "tools" / "build.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+                getattr(target, "id", "") == "BUNDLED"
+                for target in node.targets):
+            assert "maps" in ast.literal_eval(node.value), \
+                "tools/build.py must bundle assets/maps"
+            return
+    raise AssertionError("BUNDLED not found in tools/build.py")

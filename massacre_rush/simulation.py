@@ -417,9 +417,12 @@ class Simulation:
             self.world = (load_map_world(self.settings.map_name)
                           or World(seed=0, fixed=True))
         elif self.settings.map_mode == "fixed":
-            # the hand-built village: identical in every round, every match
+            # the bundled official map (assets/maps): identical in every
+            # round, every match — swap that file to swap the default map.
+            # random/custom keep the procedural generator instead.
+            from .mapstore import default_map_world
             seed = 0
-            self.world = World(seed=0, fixed=True)
+            self.world = default_map_world() or World(seed=0, fixed=True)
         elif self.settings.map_mode == "custom":
             # one custom-seeded map for the whole match (seed text -> hash)
             seed = self.match_seed
