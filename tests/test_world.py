@@ -87,3 +87,13 @@ def test_random_open_point_and_distances() -> None:
     assert not world.collides(point[0], point[1], 28)
     assert world.distance_to_wall(100, 100) == 100
     assert world.distance_to_farthest_corner(*point) > world.distance_to_wall(*point)
+
+
+def test_damaged_walls_are_solid_until_a_shot_crumbs_them() -> None:
+    from massacre_rush.world import AUTO_SOLID, PASSABLE_ART, WALL_ART
+
+    assert "wall_damaged" in WALL_ART
+    assert "wall_damaged" in AUTO_SOLID, "a damaged wall still blocks movement"
+    assert "wall_damaged" not in PASSABLE_ART, "it only crumbles when shot"
+    assert "wall_demolished" in PASSABLE_ART, "the hole must be walkable"
+    assert "wall_demolished" not in AUTO_SOLID, "the crumbled wall stays open"

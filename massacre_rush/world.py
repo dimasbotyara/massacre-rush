@@ -62,12 +62,14 @@ DECOR_ART = (
     "carpet", "planks", "puddle",
 )
 SOLID_PROPS = frozenset(PROP_ART) | frozenset(WALL_ART)
-# overlays you can walk through even though they live in PROP/WALL groups
+# overlays you can walk through even though they live in PROP/WALL groups.
+# ``wall_damaged`` is deliberately absent: it is a solid half-block until a
+# shot crumbles it into the passable ``wall_demolished`` (see Simulation).
 PASSABLE_ART = frozenset((
     "door_open", "stairs_down", "stairs_down_detail", "trap", "trap_door",
     "trapdoor_round", "trapdoor_square", "bridge_end",
     "arrow", "arrow_circle", "arrow_curve", "arrow_head",
-    "wall_edge", "wall_secret", "wall_trap", "wall_damaged", "wall_demolished",
+    "wall_edge", "wall_secret", "wall_trap", "wall_demolished",
 ))
 AUTO_SOLID = SOLID_PROPS - PASSABLE_ART
 OVERLAY_ART = ("",) + WALL_ART + PROP_ART + DECOR_ART

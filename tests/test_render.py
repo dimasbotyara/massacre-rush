@@ -156,3 +156,42 @@ def test_hud_killfeed_scoreboard_and_spectator(headless_display) -> None:
                         width, height, 1.0)
     hud.draw_spectator(headless_display, info, width, height, 1.0)
     pygame.display.flip()
+
+
+def test_wall_break_repaints_the_cell_and_a_fresh_map_restores_it(
+        headless_display) -> None:
+    """A crumbled wall is repainted in place; the next round's map payload
+    (pristine from disk) must rebake and bring the wall back."""
+    from massacre_rush.constants import TILE_SIZE
+    from massacre_rush.mapstore import default_map_world
+
+    assets = AssetStore()
+    renderer = Renderer(assets)
+    world = default_map_world()
+    assert world is not None, "the bundled official map must load"
+    payload = world.to_dict()
+    renderer.set_map(payload)
+    baked = renderer.static
+    assert baked is not None
+    hit = next((i for i, name in enumerate(world.overlays)
+                if name == "wall_damaged"), None)
+    assert hit is not None, "the official map ships damaged walls"
+    cx, cy = hit % world.cols, hit // world.cols
+    rect = pygame.Rect(cx * TILE_SIZE, cy * TILE_SIZE, TILE_SIZE, TILE_SIZE)
+    before = pygame.image.tobytes(baked.subsurface(rect), "RGB")
+
+    renderer.spawn_events([{"t": "wall_break", "cx": cx, "cy": cy}], "p0")
+    assert renderer.world is not None
+    i = renderer.world.index(cx, cy)
+    assert renderer.world.overlays[i] == "wall_demolished"
+    assert not renderer.world.solid[i]
+    after = pygame.image.tobytes(baked.subsurface(rect), "RGB")
+    assert before != after, "the cell must be repainted"
+    assert renderer.static_key is None, "the bake cache must be invalidated"
+
+    # the next round sends the pristine map again: the wall comes back
+    renderer.set_map(payload)
+    assert renderer.world is not None
+    assert renderer.world.overlays[i] == "wall_damaged"
+    assert renderer.world.solid[i]
+    assert renderer.static_key is not None, "the fresh map must be rebaked"

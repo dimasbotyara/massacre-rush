@@ -116,6 +116,39 @@ class Renderer:
         pygame.draw.rect(surface, INK, surface.get_rect(), 3)
         return surface
 
+    def _crumble_wall(self, cx: int, cy: int) -> None:
+        """A damaged wall crumbled on the server: repaint that one cell with
+        the passable ``wall_demolished`` sprite so the new hole is visible.
+
+        The cache key is dropped, so the next map payload (a fresh round)
+        rebakes the pristine grid and the walls come back.
+        """
+        if self.world is None or self.static is None:
+            return
+        if not (0 <= cx < self.world.cols and 0 <= cy < self.world.rows):
+            return
+        i = self.world.index(cx, cy)
+        if self.world.overlays[i] != "wall_damaged":
+            return
+        self.world.overlays[i] = "wall_demolished"
+        self.world.solid[i] = False
+        pos = (cx * TILE_SIZE, cy * TILE_SIZE)
+        floor = self.assets.tile(self.world.floors[i], TILE_SIZE)
+        if self.world.frot[i]:
+            floor = pygame.transform.rotate(floor, self.world.frot[i] * 90)
+        self.static.blit(floor, pos)
+        art = self.assets.image("tiles", "wall_demolished", TILE_SIZE)
+        if self.world.orot[i]:
+            art = pygame.transform.rotate(art, self.world.orot[i] * 90)
+        self.static.blit(art, pos)
+        # the cell may sit on the border — restore the hand-drawn frame
+        pygame.draw.rect(self.static, INK, self.static.get_rect(), 3)
+        self.static_key = None
+        self._burst(cx * TILE_SIZE + TILE_SIZE / 2,
+                    cy * TILE_SIZE + TILE_SIZE / 2,
+                    12, (205, 210, 220), 130, 0.45)
+        self.shake = max(self.shake, 2.0)
+
     # -- camera ------------------------------------------------------------
     def compute_camera(self, snapshot: dict[str, Any], local_id: str,
                        view: tuple[int, int]) -> tuple[float, float]:
@@ -182,6 +215,9 @@ class Renderer:
                 self._burst(x, y, 8, (130, 240, 160), 90, 0.4)
             elif kind == "zone_stage":
                 self.shake = max(self.shake, 3.0)
+            elif kind == "wall_break":
+                self._crumble_wall(int(event.get("cx", -1)),
+                                   int(event.get("cy", -1)))
         if len(self.particles) > 300:
             self.particles = self.particles[-300:]
         if len(self.texts) > 40:
