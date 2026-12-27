@@ -7,7 +7,7 @@ import math
 from test_world import _grid_world
 
 from massacre_rush.constants import DT, PLAYER_RADIUS, TEAM_A, TEAM_B, GameSettings, InputState
-from massacre_rush.simulation import Simulation
+from massacre_rush.simulation import BOT_STYLES, Simulation
 from massacre_rush.upgrades import BY_ID, apply_upgrade
 
 MEMBERS_1V1 = [
@@ -195,18 +195,20 @@ def test_bullets_damage_the_enemy() -> None:
     assert a.damage_dealt > 0
 
 
-def test_dead_zone_damages_players_inside() -> None:
+def test_dead_zone_damages_players_outside() -> None:
     sim = make_sim(rounds=3, zone_start=15.0, draft_time=10.0)
     finish_draft(sim)
     player = sim.players["a"]
     _zero_regen(sim)
-    sim.zone.start_center = (player.x, player.y)
-    sim.zone.target_center = (player.x, player.y)
-    sim.zone.center = (player.x, player.y)
     sim.round_time = sim.zone.start_time + 0.2
+    sim.zone.update(sim.round_time)
+    assert sim.zone.active
+    # park the player far outside the safe circle, then tick the sim
+    cx, cy = sim.zone.center
+    player.x, player.y = (30.0, 30.0) if cx > 100 else (sim.world.width_px - 30.0, 30.0)
+    assert not sim.zone.contains(player.x, player.y)
     before = player.hp
     sim.step(DT)
-    assert sim.zone.active
     assert player.hp < before
 
 
@@ -583,6 +585,7 @@ def _bot_vs_prey(sim: Simulation, bot_pos, prey_pos):
     prey.hp = 100000.0
     bot = Player(id="bot", name="Bot", team=TEAM_B, is_bot=True,
                  bot_skill=0.84, x=bot_pos[0], y=bot_pos[1])
+    bot.bot_style = "rusher"  # pin the playstyle: navigation tests only
     sim.players = {"prey": prey, "bot": bot}
     return bot, prey
 
@@ -661,6 +664,7 @@ def test_bot_on_the_official_map_reaches_a_stationary_enemy() -> None:
     human.stats.max_hp = 100000.0
     human.hp = 100000.0
     bot = sim.players["bot"]
+    bot.bot_style = "rusher"  # pin: this test measures navigation
     start = (bot.x, bot.y)
     for _ in range(30 * 30):
         sim.step(DT)
@@ -681,7 +685,145 @@ def test_dead_zone_centre_varies_between_rounds_on_fixed_map() -> None:
     centers = []
     for _ in range(3):
         finish_draft(sim)
-        centers.append(sim.zone.start_center)
+        centers.append(sim.zone.circles[0][:2])
         sim.finish_round(TEAM_A, "elimination")
         sim.advance()
     assert len(set(centers)) > 1, f"zone replayed every round: {centers}"
+
+
+def test_zone_damages_outside_the_circle_only() -> None:
+    """BR semantics: inside the safe circle is free, outside burns."""
+    sim = make_sim(rounds=1, zone_enabled=True, zone_start=15.0)
+    finish_draft(sim)
+    a, b = sim.players["a"], sim.players["b"]
+    for p in (a, b):
+        p.stats.max_hp = 100000.0
+        p.hp = 100000.0
+    for _ in range(30 * 16):  # let the zone appear (starts at 15 s)
+        sim.step(DT)
+    assert sim.zone.active
+    cx, cy = sim.zone.center
+    a.x, a.y = cx, cy  # deep inside
+    corners = [(40, 40), (sim.world.width_px - 40, 40),
+               (40, sim.world.height_px - 40),
+               (sim.world.width_px - 40, sim.world.height_px - 40)]
+    b.x, b.y = max(corners, key=lambda c: math.hypot(c[0] - cx, c[1] - cy))
+    assert math.hypot(b.x - cx, b.y - cy) > sim.zone.radius + 50
+    a.hp = b.hp = 50000.0
+    for _ in range(30 * 2):
+        sim.step(DT)
+    assert b.hp < 49998.0, "outside the zone must take damage"
+    assert a.hp > 49990.0, "inside the zone must be safe"
+
+
+def test_bot_styles_assigned_each_round_and_flankers_split_sides() -> None:
+    members = [
+        {"id": "a1", "name": "A1", "team": TEAM_A},
+        {"id": "a2", "name": "A2", "team": TEAM_A, "is_bot": True},
+        {"id": "b1", "name": "B1", "team": TEAM_B, "is_bot": True},
+        {"id": "b2", "name": "B2", "team": TEAM_B, "is_bot": True},
+    ]
+    sim = make_sim(members, rounds=1, training=True, zone_enabled=False)
+    finish_draft(sim)
+    for p in sim.players.values():
+        if p.is_bot:
+            assert p.bot_style in BOT_STYLES, "begin_fighting rolls a style"
+
+    # two flankers on one team must take opposite swing sides (pincer!)
+    from massacre_rush.simulation import Player
+
+    duo = [Player(id=f"f{i}", name="F", team=TEAM_A, is_bot=True,
+                  bot_skill=1.05, x=100, y=100) for i in range(2)]
+    sim.players.update({p.id: p for p in duo})
+    for _ in range(80):
+        for p in duo:
+            sim._assign_bot_style(p)
+        if all(p.bot_style == "flanker" for p in duo):
+            break
+    assert all(p.bot_style == "flanker" for p in duo)
+    assert duo[0].bot_flank_side == -duo[1].bot_flank_side
+
+
+def test_flanker_swings_wide_before_engaging() -> None:
+    """A flanker must visibly detour sideways instead of beelining."""
+    world = _grid_world({}, cols=16, rows=10)
+    sim = make_sim(rounds=1, zone_enabled=False)
+    finish_draft(sim)
+    sim.world = world
+    bot, prey = _bot_vs_prey(sim, (160, 352), (832, 352))
+    bot.bot_style = "flanker"
+    bot.bot_flank_side = 1.0
+
+    max_deviation = 0.0
+    for _ in range(30 * 14):
+        sim.step(DT)
+        if bot.x < prey.x - 260:
+            max_deviation = max(max_deviation, abs(bot.y - 352))
+        if math.hypot(bot.x - prey.x, bot.y - prey.y) < 300:
+            break
+    assert max_deviation > 150, "the flanker beelined instead of swinging wide"
+    assert math.hypot(bot.x - prey.x, bot.y - prey.y) < 320, "never closed in"
+
+
+def test_holder_takes_the_map_centre_post() -> None:
+    """A holder walks to the centre and stays there while the enemy is far."""
+    world = _grid_world({}, cols=24, rows=14)
+    sim = make_sim(rounds=1, zone_enabled=False)
+    finish_draft(sim)
+    sim.world = world
+    bot, prey = _bot_vs_prey(sim, (80, 80), (23 * 64, 13 * 64))
+    bot.bot_style = "holder"
+    center = (world.width_px / 2, world.height_px / 2)
+    for _ in range(30 * 14):
+        sim.step(DT)
+    assert math.hypot(bot.x - center[0], bot.y - center[1]) < 170
+    assert math.hypot(bot.x - prey.x, bot.y - prey.y) > 600
+
+
+def test_wild_bot_wanders_and_rerolls_its_goal() -> None:
+    world = _grid_world({}, cols=16, rows=10)
+    sim = make_sim(rounds=1, zone_enabled=False)
+    finish_draft(sim)
+    sim.world = world
+    bot, prey = _bot_vs_prey(sim, (128, 128), (14 * 64, 9 * 64))
+    bot.bot_style = "wild"
+    bot.bot_goal_x, bot.bot_goal_y = 328.0, 128.0
+    bot.bot_goal_timer = 30.0
+    first_goal = (bot.bot_goal_x, bot.bot_goal_y)
+    for _ in range(30 * 6):
+        sim.step(DT)
+        if (bot.bot_goal_x, bot.bot_goal_y) != first_goal:
+            break
+    assert math.hypot(bot.x - 328, bot.y - 128) < 160, "never walked to its goal"
+    assert (bot.bot_goal_x, bot.bot_goal_y) != first_goal, "goal never rerolled"
+    assert 0 < bot.bot_goal_x < world.width_px
+    assert 0 < bot.bot_goal_y < world.height_px
+
+
+def test_rusher_closes_in_and_defender_keeps_range() -> None:
+    for style, lo, hi in (("rusher", 0.0, 300.0), ("defender", 230.0, 580.0)):
+        world = _grid_world({}, cols=16, rows=10)
+        sim = make_sim(rounds=1, zone_enabled=False)
+        finish_draft(sim)
+        sim.world = world
+        bot, prey = _bot_vs_prey(sim, (160, 320), (832, 320))
+        bot.bot_style = style
+        for _ in range(30 * 10):
+            sim.step(DT)
+        dist = math.hypot(bot.x - prey.x, bot.y - prey.y)
+        assert lo < dist < hi, f"{style} ended {dist:.0f}px from the prey"
+
+
+def test_zoner_goal_point_is_inside_the_anchor_circle() -> None:
+    sim = make_sim(rounds=1, zone_enabled=True)
+    finish_draft(sim)
+    bot, prey = _bot_vs_prey(sim, (60, 60), (600, 400))
+    bot.bot_style = "zoner"
+    sim.zone.update(sim.zone.start_time + 2)
+    assert sim.zone.active
+    center, radius = sim.zone.bot_anchor()
+    corners = [(40, 40), (sim.world.width_px - 40, 40)]
+    bot.x, bot.y = max(corners, key=lambda c: math.hypot(c[0] - center[0],
+                                                         c[1] - center[1]))
+    goal = sim._bot_goal_point(bot, prey, 9999.0, False)
+    assert math.hypot(goal[0] - center[0], goal[1] - center[1]) <= radius + 1

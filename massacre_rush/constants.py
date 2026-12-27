@@ -98,20 +98,19 @@ MAX_UPGRADE_CHOICES = 5
 SOLO_BONUS_EVERY = 2
 
 # ---------------------------------------------------------------------------
-# Dead zone ("deadly flood"): a growing circle of damage centred on a random
-# point.  It appears at 1:45, touches the walls at ~2:00 and covers the whole
-# arena at ~3:50.  Damage escalates 2 -> 5 -> 10 -> 25 HP/second.
+# Safe zone (battle-royale style): a big circle appears at ZONE_START; being
+# *outside* it deals escalating damage.  The circle then repeatedly waits,
+# picks a new (smaller, shifted) target circle and shrinks toward it, until
+# it reaches ZONE_MIN_RADIUS and stays there ("final zone").  A default 5:00
+# round sees the first circle at 1:45 and the final shrink done by ~3:50.
 # ---------------------------------------------------------------------------
-ZONE_START = 105.0                # 1:45
-ZONE_WALL_TIME = 120.0            # 2:00
-ZONE_FULL_TIME = 230.0            # 3:50
-ZONE_DAMAGE_STAGES: tuple[tuple[float, float], ...] = (
-    (105.0, 2.0),
-    (150.0, 5.0),
-    (195.0, 10.0),
-    (240.0, 25.0),
-)
-ZONE_DAMAGE_LABELS = ("2", "5", "10", "25")
+ZONE_START = 105.0                # 1:45 — first circle appears
+ZONE_FULL_TIME = 230.0            # 3:50 — final shrink completes (scaled)
+ZONE_MIN_RADIUS = 130.0           #px — the final circle never gets smaller
+ZONE_SHRINK_FACTOR = 0.62         # each stage's radius = previous * factor
+# Damage (HP/s) taken *outside* the circle, by number of shrinks started.
+ZONE_DPS: tuple[float, ...] = (2.0, 5.0, 10.0, 16.0, 25.0, 40.0)
+ZONE_DAMAGE_LABELS = ("2", "5", "10", "16", "25", "40")
 
 # ---------------------------------------------------------------------------
 # Networking
@@ -259,22 +258,13 @@ class GameSettings:
                 merged[key] = value
         return GameSettings.from_dict(merged)
 
-    def zone_timeline(self) -> tuple[float, float, float]:
-        """Scaled (start, wall, full) times for the configured round length."""
+    def zone_window(self) -> tuple[float, float]:
+        """Scaled (first circle appears, final shrink completes) times."""
         scale = self.round_time / DEFAULT_ROUND_TIME
         start = self.zone_start * scale / max(0.25, self.zone_speed)
-        wall = start + (ZONE_WALL_TIME - ZONE_START) * scale / max(0.25, self.zone_speed)
-        full = start + (ZONE_FULL_TIME - ZONE_START) * scale / max(0.25, self.zone_speed)
-        return start, wall, full
-
-    def damage_stages(self) -> tuple[tuple[float, float], ...]:
-        scale = self.round_time / DEFAULT_ROUND_TIME
-        start, _, _ = self.zone_timeline()
-        origin = ZONE_DAMAGE_STAGES[0][0]
-        return tuple(
-            (start + (t - origin) * scale / max(0.25, self.zone_speed), dps)
-            for t, dps in ZONE_DAMAGE_STAGES
-        )
+        final = start + (ZONE_FULL_TIME - ZONE_START) * scale \
+            / max(0.25, self.zone_speed)
+        return start, final
 
 
 @dataclass

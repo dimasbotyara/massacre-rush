@@ -27,6 +27,8 @@ class HUD:
     def __init__(self, assets: AssetStore) -> None:
         self.assets = assets
         self.pulse = 0.0
+        self._bar_shade: pygame.Surface | None = None
+        self._bar_shade_size: tuple[int, int] = (0, 0)
 
     def _label(self, key: str, size: int = 18,
                color: tuple[int, int, int] = theme.TEXT,
@@ -48,9 +50,13 @@ class HUD:
 
         # ---- top bar -----------------------------------------------------
         bar_rect = pygame.Rect(0, 0, width, int(76 * scale))
-        shade = pygame.Surface((bar_rect.width, bar_rect.height), pygame.SRCALPHA)
-        shade.fill((12, 15, 26, 190))
-        surface.blit(shade, bar_rect.topleft)
+        # The translucent top-bar backing is static per window size — cache
+        # it instead of allocating+filling a fresh Surface every frame.
+        if self._bar_shade is None or self._bar_shade_size != bar_rect.size:
+            self._bar_shade = pygame.Surface(bar_rect.size, pygame.SRCALPHA)
+            self._bar_shade.fill((12, 15, 26, 190))
+            self._bar_shade_size = bar_rect.size
+        surface.blit(self._bar_shade, bar_rect.topleft)
 
         round_label = self._label("game.round", int(16 * scale),
                                   theme.MUTED, round=round_no,
@@ -99,23 +105,29 @@ class HUD:
             else:
                 dps = zone.get("d", 2)
                 stage = int(zone.get("s", 0))
-                color = theme.blend(theme.GOLD, theme.RED, min(1.0, stage / 3))
-                label = self.assets.text(
-                    f"{t('game.zone_active')}  •  {t('game.zone_damage', dps=dps)}",
-                    "ui", int(20 * scale), color, shadow=True)
-                surface.blit(label, (width // 2 - label.get_width() // 2,
-                                     int(78 * scale)))
+                phase = int(zone.get("ph", 1))
+                next_time = float(zone.get("next", 0) or 0)
+                if phase == 2:      # shrinking right now
+                    banner_key, color = "game.zone_shrinking", theme.RED
+                    banner = self._label(banner_key, int(20 * scale), color)
+                elif phase == 3:    # final circle
+                    banner = self._label("game.zone_final", int(20 * scale),
+                                         theme.RED)
+                elif phase == 1 and next_time:
+                    banner = self._label(
+                        "game.zone_next", int(20 * scale), theme.GOLD,
+                        time=format_time(max(0.0, next_time - elapsed)))
+                else:
+                    banner = self._label("game.zone_active", int(20 * scale),
+                                         theme.GOLD)
+                surface.blit(banner, (width // 2 - banner.get_width() // 2,
+                                      int(78 * scale)))
                 stage_text = self.assets.text(
-                    "  ".join(ZONE_DAMAGE_LABELS[:stage + 1]) or "2",
+                    f"{t('game.zone_outside', dps=dps)}   "
+                    + "  ".join(ZONE_DAMAGE_LABELS[:stage + 1]) or "2",
                     "numbers", int(13 * scale), theme.MUTED)
                 surface.blit(stage_text, (width // 2 - stage_text.get_width() // 2,
                                           int(104 * scale)))
-                next_time = float(zone.get("next", 0) or 0)
-                if next_time and 0 < next_time - elapsed < 6:
-                    warning = self._label("game.zone_escalates", int(18 * scale),
-                                          theme.RED)
-                    surface.blit(warning, (width // 2 - warning.get_width() // 2,
-                                           int(126 * scale)))
 
         # ---- local player panel -----------------------------------------
         local = next((p for p in snapshot.get("pl", [])
