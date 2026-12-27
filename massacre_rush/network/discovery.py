@@ -61,11 +61,27 @@ def _decode(data: bytes, magic: str) -> dict[str, Any] | None:
     # Only beacon/reply messages need a usable TCP port.  Probe packets just
     # carry the magic tag, so do not reject them for missing port/host fields.
     if magic == BEACON_MAGIC:
-        if not isinstance(payload.get("port"), int) or not 1 <= payload["port"] <= 65535:
+        port = payload.get("port")
+        if isinstance(port, bool) or not isinstance(port, int) \
+                or not 1 <= port <= 65535:
             return None
         if not isinstance(payload.get("host", ""), str):
             return None
     return payload
+
+
+def _safe_int(value: Any, default: int = 0) -> int:
+    """int() for untrusted datagrams: junk becomes ``default``, never raises.
+
+    A single malformed LAN packet used to kill the listener thread (and
+    ``probe()``) because ``int("many")`` raised out of ``_to_server``.
+    """
+    if isinstance(value, bool):
+        return default
+    try:
+        return int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 
 def _make_socket(reuse_port: bool = True) -> socket.socket:
@@ -129,8 +145,8 @@ def _to_server(payload: dict[str, Any], fallback_host: str) -> LanServer:
                 "code": str(room.get("code", ""))[:8],
                 "name": str(room.get("name", ""))[:40],
                 "mode": str(room.get("mode", ""))[:8],
-                "players": int(room.get("players", 0) or 0),
-                "max": int(room.get("max", 0) or 0),
+                "players": _safe_int(room.get("players", 0)),
+                "max": _safe_int(room.get("max", 0)),
                 "private": bool(room.get("private", False)),
                 "phase": str(room.get("phase", "lobby"))[:16],
             })

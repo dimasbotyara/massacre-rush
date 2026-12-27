@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from test_world import _grid_world
 
 from massacre_rush.constants import DT, PLAYER_RADIUS, TEAM_A, TEAM_B, GameSettings, InputState
@@ -569,3 +571,117 @@ def test_bullets_pass_through_the_open_gap_of_a_wall() -> None:
     assert through.x > 5 * 64, \
         "the shot aimed at the artist's gap must fly through"
     assert through.ttl > 0.0, "and keep its remaining flight time"
+
+
+def _bot_vs_prey(sim: Simulation, bot_pos, prey_pos):
+    """Swap a bot-vs-stationary-prey duel into a running sim."""
+    from massacre_rush.simulation import Player
+
+    prey = next(p for p in sim.players.values() if p.team == TEAM_A)
+    prey.x, prey.y = prey_pos
+    prey.stats.max_hp = 100000.0
+    prey.hp = 100000.0
+    bot = Player(id="bot", name="Bot", team=TEAM_B, is_bot=True,
+                 bot_skill=0.84, x=bot_pos[0], y=bot_pos[1])
+    sim.players = {"prey": prey, "bot": bot}
+    return bot, prey
+
+
+def test_bot_paths_around_a_wall_instead_of_pushing_it_forever() -> None:
+    """Regression: the old probe steering wedged bots against a corner
+    for the whole round (their forward-hemisphere probes all touched
+    pixels).  A bot must path around a wall column — and never teleport:
+    one tick of travel is bounded by its dash speed."""
+    from massacre_rush.constants import TILE_SIZE
+
+    cells = {(8, cy): ("wall", True, 0) for cy in range(8)}  # gap at rows 8-9
+    world = _grid_world(cells, cols=16, rows=10)
+    sim = make_sim(rounds=1, zone_enabled=False)
+    finish_draft(sim)
+    sim.world = world
+    bot, prey = _bot_vs_prey(sim, (6 * TILE_SIZE + 32, 120),
+                             (12 * TILE_SIZE + 32, 120))
+
+    wall_right = 9 * TILE_SIZE
+    max_jump = 0.0
+    previous = (bot.x, bot.y)
+    for _ in range(30 * 25):
+        sim.step(DT)
+        jump = math.hypot(bot.x - previous[0], bot.y - previous[1])
+        max_jump = max(max_jump, jump)
+        previous = (bot.x, bot.y)
+        if bot.x > wall_right:
+            break
+    assert bot.x > wall_right, "the bot never got around the wall column"
+    assert max_jump <= 14.0, f"the bot teleported {max_jump:.1f}px in one tick"
+
+
+def test_bot_shoots_a_crumbleable_wall_blocking_its_way() -> None:
+    """Regression: a bot facing a ``wall_damaged`` block used to push
+    against it forever (line of sight was cell-based, so it never fired).
+    Now it shoots the block down and walks through the hole."""
+    from massacre_rush.hitbox import overlay_mask
+
+    mask = overlay_mask("wall_damaged", 0)
+    assert mask is not None
+    row = max(range(64), key=lambda r: sum(mask[r * 64:(r + 1) * 64]))
+    lane_y = 2 * 64 + row + 0.5
+
+    cells = {(5, cy): ("wall", True, 0) for cy in range(5)}
+    cells[(5, 2)] = ("wall_damaged", True, 0)
+    world = _grid_world(cells, cols=11, rows=5)
+    sim = make_sim(rounds=1, zone_enabled=False)
+    finish_draft(sim)
+    sim.world = world
+    bot, prey = _bot_vs_prey(sim, (2 * 64 + 32, lane_y), (9 * 64 + 32, lane_y))
+
+    damaged_i = world.index(5, 2)
+    for _ in range(30 * 20):
+        sim.step(DT)
+        if world.overlays[damaged_i] == "wall_demolished" and bot.x > 6 * 64:
+            break
+    assert world.overlays[damaged_i] == "wall_demolished", \
+        "the bot never shot the crumbleable wall down"
+    assert bot.x > 6 * 64, "the bot never walked through the hole it shot"
+
+
+def test_bot_on_the_official_map_reaches_a_stationary_enemy() -> None:
+    """End-to-end on the bundled village (the map from the bug report):
+    bots used to freeze against a house corner ~2s in and never move
+    again.  They must now cross the map and damage the enemy."""
+    members = [
+        {"id": "human", "name": "Human", "team": TEAM_A},
+        {"id": "bot", "name": "BOT", "team": TEAM_B, "is_bot": True},
+    ]
+    sim = make_sim(members, rounds=1, training=True, zone_enabled=False)
+    human_cards = sim.offers["human"]
+    assert sim.pick("human", human_cards[0]["id"])
+    assert sim.phase == "fighting"
+    human = sim.players["human"]
+    human.stats.max_hp = 100000.0
+    human.hp = 100000.0
+    bot = sim.players["bot"]
+    start = (bot.x, bot.y)
+    for _ in range(30 * 30):
+        sim.step(DT)
+        if sim.phase != "fighting":
+            break
+    assert sim.phase == "fighting"
+    assert math.hypot(bot.x - start[0], bot.y - start[1]) > 500, \
+        "the bot barely left its spawn"
+    assert bot.damage_dealt > 0 or math.hypot(
+        bot.x - human.x, bot.y - human.y) < 400, \
+        "the bot never reached fighting range"
+
+
+def test_dead_zone_centre_varies_between_rounds_on_fixed_map() -> None:
+    """Regression: fixed/file/custom maps reused world seed 0 every
+    round, replaying the identical zone centre each round."""
+    sim = make_sim(rounds=3)
+    centers = []
+    for _ in range(3):
+        finish_draft(sim)
+        centers.append(sim.zone.start_center)
+        sim.finish_round(TEAM_A, "elimination")
+        sim.advance()
+    assert len(set(centers)) > 1, f"zone replayed every round: {centers}"

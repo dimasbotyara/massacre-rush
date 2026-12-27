@@ -8,6 +8,7 @@ in one place so tests, the server and the HUD always agree.
 
 from __future__ import annotations
 
+import math
 import random
 from dataclasses import asdict, dataclass
 from typing import Any
@@ -127,7 +128,7 @@ MAX_NAME_LENGTH = 18
 EVENTS = (
     "auth", "welcome", "room:list", "room:create", "room:join", "room:leave",
     "room:state", "room:settings", "room:team", "room:ready", "room:start",
-    "room:spectate", "room:error", "game:input", "game:snapshot",
+    "room:lobby", "room:spectate", "room:error", "game:input", "game:snapshot",
     "game:event", "game:pick", "game:draft", "game:phase", "game:rematch",
     "ping", "pong",
 )
@@ -137,9 +138,12 @@ PHASES = ("lobby", "draft", "fighting", "round_end", "game_over")
 
 def _clamp(value: Any, low: float, high: float, default: float) -> float:
     try:
-        return max(low, min(high, float(value)))
-    except (TypeError, ValueError):
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
         return default
+    if not math.isfinite(number):
+        return default
+    return max(low, min(high, number))
 
 
 MAP_MODES = ("fixed", "random", "custom", "file")
@@ -177,6 +181,10 @@ class GameSettings:
     room_name: str = ""
     training: bool = False             # fill empty slots with server-side bots
     bot_difficulty: str = "normal"
+    # Training only: which side the human host plays on (0 = ALPHA, 1 =
+    # BRAVO).  Ignored for normal rooms, where the host starts on ALPHA
+    # and may still switch teams in the lobby.
+    player_team: int = 0
 
     @property
     def team_sizes(self) -> tuple[int, int]:
@@ -205,7 +213,10 @@ class GameSettings:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any] | None) -> "GameSettings":
-        raw = raw or {}
+        # Settings arrive over the wire and from config files: anything that
+        # is not a JSON object is junk and simply means "all defaults".
+        if not isinstance(raw, dict):
+            raw = {}
         mode = raw.get("mode", "1v1")
         if mode not in MODES:
             mode = "1v1"
@@ -234,6 +245,10 @@ class GameSettings:
             bot_difficulty=(str(raw.get("bot_difficulty", "normal")).lower()
                             if str(raw.get("bot_difficulty", "normal")).lower()
                             in BOT_DIFFICULTIES else "normal"),
+            player_team=(raw.get("player_team", 0)
+                         if raw.get("player_team", 0) in (TEAM_A, TEAM_B)
+                         and not isinstance(raw.get("player_team", 0), bool)
+                         else TEAM_A),
         )
 
     def sanitized_update(self, changes: dict[str, Any]) -> "GameSettings":
@@ -348,20 +363,35 @@ class InputState:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any] | None) -> "InputState":
-        raw = raw or {}
-        m = raw.get("m") or [0, 0]
-        a = raw.get("a") or [1, 0]
-        try:
-            mx, my = float(m[0]), float(m[1])
-        except (TypeError, ValueError, IndexError):
-            mx, my = 0.0, 0.0
-        try:
-            ax, ay = float(a[0]), float(a[1])
-        except (TypeError, ValueError, IndexError):
-            ax, ay = 1.0, 0.0
+        # Input arrives 30x/second from untrusted clients: never raise on
+        # junk (a list/string/None payload, non-numeric components, NaN or
+        # infinities), just fall back to a neutral sample.
+        if not isinstance(raw, dict):
+            return cls()
+
+        def component(value: Any, default: float) -> float:
+            try:
+                number = float(value)
+            except (TypeError, ValueError, OverflowError):
+                return default
+            return number if math.isfinite(number) else default
+
+        def pair(key: str, default: tuple[float, float]) -> tuple[float, float]:
+            seq = raw.get(key)
+            if not isinstance(seq, (list, tuple)) or len(seq) < 2:
+                return default
+            return (component(seq[0], default[0]),
+                    component(seq[1], default[1]))
+
+        mx, my = pair("m", (0.0, 0.0))
+        ax, ay = pair("a", (1.0, 0.0))
         mag = max(1e-6, (mx * mx + my * my) ** 0.5)
         if mag > 1.0:
             mx, my = mx / mag, my / mag
+        try:
+            seq = int(raw.get("s", 0) or 0)
+        except (TypeError, ValueError, OverflowError):
+            seq = 0
         return cls(mx=mx, my=my, ax=ax, ay=ay,
                    shoot=bool(raw.get("f")), dash=bool(raw.get("d")),
-                   seq=int(raw.get("s", 0) or 0))
+                   seq=seq)

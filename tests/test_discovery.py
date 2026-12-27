@@ -84,6 +84,21 @@ def test_lan_listener_collects_beacons() -> None:
         listener.stop()
 
 
+def test_to_server_survives_malformed_room_fields() -> None:
+    """One junk LAN datagram must not kill the listener thread."""
+    from massacre_rush.network.discovery import _to_server
+
+    server = _to_server({
+        "port": 8765, "name": "x",
+        "rooms": [{"players": "many", "max": None}, {"players": True},
+                  "junk", {"players": 2, "max": 4}],
+    }, "192.168.1.9")
+    assert server.port == 8765
+    assert [r["players"] for r in server.rooms] == [0, 0, 2]
+    assert _decode(json.dumps({"magic": BEACON_MAGIC, "port": True}).encode(),
+                   BEACON_MAGIC) is None
+
+
 def test_lan_server_label() -> None:
     server = discovery.LanServer("192.168.1.4", 8765, "Bro's arena",
                                  [{"code": "A"}, {"code": "B"}])

@@ -89,6 +89,32 @@ def test_snapshot_interpolation_smooths_positions(headless_display) -> None:
         app.shutdown()
 
 
+def test_snapshot_interpolation_survives_junk_values(headless_display) -> None:
+    """Interpolation runs every frame: junk coordinates/ids from a broken
+    or hostile server must blend to safe numbers, never raise."""
+    app = App()
+    try:
+        app._prev_snapshot = {
+            "p": "fighting", "r": 1,
+            "pl": [{"i": "p", "x": "east", "y": None, "a": float("nan")}],
+            "b": [[["unhashable"], "x", None]],
+            "z": {"a": 1, "r": "wide", "x": None, "y": {}},
+        }
+        app.snapshot = {
+            "p": "fighting", "r": 1,
+            "pl": [{"i": "p", "x": {}, "y": float("inf"), "a": "turn"}],
+            "b": [[["unhashable"], {}, float("nan")]],
+            "z": {"a": 1, "r": [], "x": "here", "y": float("inf")},
+        }
+        app._snapshot_at = time.monotonic()
+        mid = app._interpolated_snapshot(
+            app._snapshot_at + app._snapshot_interval * 0.5)
+        assert mid["pl"][0]["x"] == 0.0 and mid["pl"][0]["y"] == 0.0
+        assert mid["z"]["r"] == 0.0
+    finally:
+        app.shutdown()
+
+
 def test_quick_host_creates_a_lobby(headless_display) -> None:
     """The one-click HOST button starts an embedded server and joins a room."""
     app = App()

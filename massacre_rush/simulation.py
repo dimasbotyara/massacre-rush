@@ -49,6 +49,15 @@ def _unit(x: float, y: float) -> tuple[float, float]:
     return x / length, y / length
 
 
+def _unit_or_zero(x: float, y: float) -> tuple[float, float]:
+    """Like :func:`_unit` but a zero vector stays zero — a bot that wants to
+    stand still must not suddenly walk east (``_unit``'s fallback)."""
+    length = math.hypot(x, y)
+    if length < 1e-6:
+        return 0.0, 0.0
+    return x / length, y / length
+
+
 def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
@@ -108,6 +117,19 @@ class Player:
     bot_timer: float = 0.0
     bot_strafe: float = 1.0
     bot_target: str = ""
+    # Pathfinding memory: bot waypoints are world points (cell centres),
+    # recomputed on a timer / when the goal cell changes.  The anchor pair
+    # detects a bot that is being commanded to move but is not getting
+    # anywhere (the old AI could push a wall forever) so it can escape.
+    bot_path: list[tuple[float, float]] = field(default_factory=list)
+    bot_path_goal: tuple[int, int] = (-1, -1)
+    bot_path_timer: float = 0.0
+    bot_anchor_x: float = 0.0
+    bot_anchor_y: float = 0.0
+    bot_stuck_timer: float = 0.0
+    bot_wanted_move: bool = False
+    bot_escape: tuple[float, float] | None = None
+    bot_escape_timer: float = 0.0
 
     @property
     def max_hp(self) -> float:
@@ -142,6 +164,14 @@ class Player:
         self.bot_timer = 0.0
         self.bot_strafe = 1.0
         self.bot_target = ""
+        self.bot_path = []
+        self.bot_path_goal = (-1, -1)
+        self.bot_path_timer = 0.0
+        self.bot_anchor_x, self.bot_anchor_y = x, y
+        self.bot_stuck_timer = 0.0
+        self.bot_wanted_move = False
+        self.bot_escape = None
+        self.bot_escape_timer = 0.0
         self.angle = 0.0 if self.team == TEAM_A else math.pi
 
     def note_attack(self, attacker_id: str, now: float) -> None:
@@ -433,7 +463,11 @@ class Simulation:
             # random maps: a fresh seed every round
             seed = (self.match_seed + self.round_no * 7919) & 0x7FFFFFFF
             self.world = World(seed=seed)
-        self.zone = DeadZone.create(self.settings, self.world, seed)
+        # The zone seed must vary per round: fixed/file/custom maps reuse
+        # the same world seed every round, which used to replay the exact
+        # same zone centre and drift in every round of the match.
+        zone_seed = (seed + self.round_no * 7919) & 0x7FFFFFFF
+        self.zone = DeadZone.create(self.settings, self.world, zone_seed)
         self.bullets.clear()
         self.mines.clear()
         self.orbs.clear()
@@ -580,44 +614,279 @@ class Simulation:
             self.emit("health_decider", a=round(a, 1), b=round(b, 1))
             self.finish_round(winner, "timeout")
 
-    def _bot_input(self, player: Player, dt: float) -> None:
-        """Lightweight authoritative AI for training bots.
+    # -- bot brain ---------------------------------------------------------
+    def _bot_wall_range(self, player: Player) -> float:
+        """How far a bot's bullets reliably reach a wall worth shooting."""
+        travel = (player.stats.bullet_speed * BULLET_LIFETIME
+                  * player.stats.bullet_range)
+        return min(820.0, travel * 0.92)
 
-        Bots chase/strafe the nearest enemy, lead their aim slightly, avoid the
-        dead zone and fire only when they have line of sight.  Difficulty only
-        changes aim jitter and aggression, never their base stats — a bot always
-        plays by the same rules as a human.
+    def _bot_avoid(self, player: Player, mx: float, my: float) -> tuple[float, float]:
+        """Turn ``(mx, my)`` away from a wall directly ahead.
+
+        The old probe only tried turns of up to ~97 degrees, so a bot wedged
+        in a corner — where every forward-hemisphere probe touched pixels —
+        pushed the wall forever.  The turn list now ends with a full
+        reversal, and the bot's strafe side is only a tie-break preference.
         """
         assert self.world is not None
+        if not mx and not my:
+            return mx, my
+        probe = PLAYER_RADIUS + 14.0
+        if not self.world.collides(player.x + mx * probe,
+                                   player.y + my * probe, PLAYER_RADIUS):
+            return mx, my
+        side = 1.0 if player.bot_strafe >= 0 else -1.0
+        for turn in (0.55, -0.55, 1.1, -1.1, 1.7, -1.7, 2.35, -2.35, math.pi):
+            angle = turn * side
+            ux = mx * math.cos(angle) - my * math.sin(angle)
+            uy = mx * math.sin(angle) + my * math.cos(angle)
+            if not self.world.collides(player.x + ux * probe,
+                                       player.y + uy * probe, PLAYER_RADIUS):
+                return ux, uy
+        return mx, my
+
+    def _bot_escape_direction(self, player: Player,
+                              blocked: tuple[float, float]) -> tuple[float, float]:
+        """Pick the roomiest open direction when a bot is wedged in place.
+
+        Every compass direction is scored by how far the bot could travel
+        before touching pixels, with a bonus for heading away from the
+        direction it was uselessly pushing in — and a stronger bonus for
+        heading toward the current route waypoint, so escaping a corner
+        pocket next to a doorway takes the bot *through* the doorway
+        instead of back down the corridor it came from (which looped).
+        """
+        assert self.world is not None
+        bx, by = _unit(*blocked) if (blocked[0] or blocked[1]) else (1.0, 0.0)
+        gx, gy = 0.0, 0.0
+        if player.bot_path:
+            gx, gy = _unit(player.bot_path[0][0] - player.x,
+                           player.bot_path[0][1] - player.y)
+        elif player.bot_target in self.players:
+            goal = self.players[player.bot_target]
+            if goal.alive:
+                gx, gy = _unit(goal.x - player.x, goal.y - player.y)
+        best: tuple[float, float] | None = None
+        best_score = -1e18
+        for index in range(16):
+            angle = math.tau * index / 16
+            ux, uy = math.cos(angle), math.sin(angle)
+            if self.world.collides(player.x + ux * (PLAYER_RADIUS + 20),
+                                   player.y + uy * (PLAYER_RADIUS + 20),
+                                   PLAYER_RADIUS):
+                continue
+            clearance = 96.0
+            for step in range(24, 97, 12):
+                if self.world.collides(player.x + ux * step,
+                                       player.y + uy * step, PLAYER_RADIUS):
+                    clearance = float(step)
+                    break
+            away = -(ux * bx + uy * by)
+            toward = ux * gx + uy * gy
+            score = clearance + 40.0 * away + 90.0 * toward
+            if score > best_score:
+                best_score = score
+                best = (ux, uy)
+        return best if best is not None else (-bx, -by)
+
+    def _bot_path_move(self, player: Player, target: Player, dt: float,
+                       bullet_radius: float) -> tuple[tuple[float, float],
+                                                      tuple[float, float] | None]:
+        """Follow an A* route to ``target``; returns ``(move, wall_point)``.
+
+        ``wall_point`` is set when the route's next leg is blocked by a
+        crumbleable wall the bot is already in range of — the caller then
+        shoots that wall instead of walking.  Routes that need a damaged
+        wall removed are only used when no intact route exists, so bots go
+        round through doors when a door is reasonably close.
+        """
+        assert self.world is not None
+        world = self.world
+        goal_cell = world.cell_at(target.x, target.y)
+        start_cell = world.cell_at(player.x, player.y)
+        if (not player.bot_path or player.bot_path_goal != (goal_cell, start_cell)
+                or player.bot_path_timer <= 0):
+            cells = world.find_path(start_cell, goal_cell, allow_damaged=False)
+            if cells is None:
+                cells = world.find_path(start_cell, goal_cell, allow_damaged=True)
+            player.bot_path = [((cx + 0.5) * TILE_SIZE, (cy + 0.5) * TILE_SIZE)
+                               for cx, cy in (cells or [])]
+            player.bot_path_goal = (goal_cell, start_cell)
+            player.bot_path_timer = 0.55 + self.rng.random() * 0.35
+
+        path = player.bot_path
+        # Drop reached waypoints, then smooth: head for the farthest
+        # waypoint (within a small lookahead) the bot itself fits towards.
+        while path and math.hypot(path[0][0] - player.x,
+                                  path[0][1] - player.y) < 30:
+            path.pop(0)
+        if path:
+            chosen = 0
+            lookahead = min(len(path), 12)
+            for index in range(lookahead - 1, 0, -1):
+                wx, wy = path[index]
+                if world.segment_clear(player.x, player.y, wx, wy,
+                                       PLAYER_RADIUS, step=10.0):
+                    chosen = index
+                    break
+            if chosen:
+                del path[:chosen]
+        if not path:
+            return _unit(target.x - player.x, target.y - player.y), None
+
+        wx, wy = path[0]
+        wcx, wcy = world.cell_at(wx, wy)
+        wi = world.index(wcx, wcy)
+        if world.solid[wi] and world.overlays[wi] == "wall_damaged":
+            blocker = world.first_blocker(player.x, player.y, wx, wy,
+                                          radius=bullet_radius, step=8.0)
+            if blocker is not None:
+                bx, by, bcx, bcy = blocker
+                if world.overlays[world.index(bcx, bcy)] == "wall_damaged" \
+                        and math.hypot(bx - player.x, by - player.y) \
+                        <= self._bot_wall_range(player):
+                    return (0.0, 0.0), (bx, by)
+        return _unit(wx - player.x, wy - player.y), None
+
+    def _bot_input(self, player: Player, dt: float) -> None:
+        """Authoritative AI for training bots.
+
+        * Pixel-accurate line of sight: a bot shoots through the open gap
+          of a wall band just like a human, and *at* a crumbleable
+          ``wall_damaged`` block in its way until the shot knocks it down.
+        * A* pathfinding around indestructible walls (the previous
+          "probe ahead and turn <=97 degrees" steering wedged bots in
+          corners for the whole round), with a stuck detector that picks a
+          roomy escape direction and forces a repath.
+        * otherwise the old combat behaviour: keep a comfortable distance,
+          strafe, lead the target a little, avoid the dead zone, and dash
+          (never into a wall unless the dash phases through them).
+          Difficulty only changes aim jitter / lead accuracy / aggression,
+          never base stats — a bot always plays by the same rules as a human.
+        """
+        assert self.world is not None
+        world = self.world
         skill = max(0.4, min(1.2, player.bot_skill))
         player.bot_timer -= dt
         if player.bot_timer <= 0:
             player.bot_timer = 0.45 + self.rng.random() * 0.9
             player.bot_strafe = self.rng.choice((-1.0, 1.0))
+        player.bot_path_timer -= dt
+        if player.bot_escape_timer > 0:
+            player.bot_escape_timer -= dt
+            if player.bot_escape_timer <= 0:
+                player.bot_escape = None
 
+        # Stuck detector: commanded to move for most of a second but barely
+        # displaced?  Wedged against pixels — escape sideways/backwards to
+        # the roomiest open direction and forget the current route.
+        player.bot_stuck_timer += dt
+        if player.bot_stuck_timer >= 0.9:
+            if player.bot_wanted_move and player.bot_escape is None \
+                    and math.hypot(player.x - player.bot_anchor_x,
+                                   player.y - player.bot_anchor_y) < 22.0:
+                player.bot_escape = self._bot_escape_direction(
+                    player, (player.inp.mx, player.inp.my))
+                player.bot_escape_timer = 0.55
+                player.bot_strafe *= -1.0
+                player.bot_path = []
+                player.bot_path_timer = 0.0
+            player.bot_anchor_x, player.bot_anchor_y = player.x, player.y
+            player.bot_stuck_timer = 0.0
+            player.bot_wanted_move = False
+
+        bullet_radius = BULLET_RADIUS * player.stats.bullet_size
         target = self._nearest_enemy(player, 1200)
+        has_los = target is not None
         if target is None:
             target = self._nearest_enemy_from(player.x, player.y, player, 1e9)
+
+        ax, ay = 1.0, 0.0
+        mx, my = 0.0, 0.0
+        shoot = False
+        wall_point: tuple[float, float] | None = None
+
         if target is None:
-            ax, ay = 1.0, 0.0
-            mx, my = _unit(self.world.width_px / 2 - player.x,
-                           self.world.height_px / 2 - player.y)
-            shoot = False
+            mx, my = _unit(world.width_px / 2 - player.x,
+                           world.height_px / 2 - player.y)
         else:
+            player.bot_target = target.id
             dx, dy = target.x - player.x, target.y - player.y
             distance = max(1.0, math.hypot(dx, dy))
-            jitter = (1.2 - skill) * 70.0
-            ax, ay = _unit(dx + self.rng.uniform(-jitter, jitter),
-                           dy + self.rng.uniform(-jitter, jitter))
-            los = not self.world.line_blocked(player.x, player.y, target.x, target.y)
-            if distance > 340:
-                mx, my = ax, ay
-            elif distance < 165:
-                mx, my = -ax * 0.85, -ay * 0.85
+            tox, toy = dx / distance, dy / distance
+
+            # A crumbleable wall on the firing line is a door waiting to be
+            # shot open: engage it directly instead of pushing against it.
+            blocker = None if has_los else world.first_blocker(
+                player.x, player.y, target.x, target.y,
+                radius=bullet_radius, step=8.0)
+            if blocker is not None:
+                bx, by, bcx, bcy = blocker
+                if world.overlays[world.index(bcx, bcy)] == "wall_damaged" \
+                        and math.hypot(bx - player.x, by - player.y) \
+                        <= self._bot_wall_range(player):
+                    wall_point = (bx, by)
+
+            # A bullet can fit through gaps a whole body cannot.  Combat
+            # positioning (strafe/backoff) assumes the bot can also walk
+            # the firing line, so when the bot itself does not fit along
+            # it — e.g. the enemy is visible through a shot-open hole —
+            # keep walking the A* route through the hole while shooting.
+            body_clear = has_los and world.segment_clear(
+                player.x, player.y, target.x, target.y,
+                PLAYER_RADIUS, step=10.0)
+
+            if wall_point is None and not body_clear:
+                # No firing solution (or no body-sized one): walk a real
+                # route to the enemy (the route may itself end at a wall
+                # worth shooting).
+                (mx, my), wall_point = self._bot_path_move(
+                    player, target, dt, bullet_radius)
+
+            if wall_point is not None:
+                player.bot_escape = None
+                player.bot_escape_timer = 0.0
+                player.bot_path = []
+                player.bot_path_timer = 0.0
+                wx, wy = wall_point
+                wdx, wdy = wx - player.x, wy - player.y
+                wdist = max(1.0, math.hypot(wdx, wdy))
+                wux, wuy = wdx / wdist, wdy / wdist
+                # Aim a touch past the first pixel touched, along the same
+                # line, so the bullet crosses the middle of the band.
+                jitter = (1.2 - skill) * 10.0
+                ax, ay = _unit(wdx + wux * 24.0 + self.rng.uniform(-jitter, jitter),
+                               wdy + wuy * 24.0 + self.rng.uniform(-jitter, jitter))
+                shoot = True
+                if wdist > 320:
+                    mx, my = wux, wuy
+                elif wdist < 150:
+                    mx, my = -wux * 0.7, -wuy * 0.7
+                else:
+                    mx, my = -wuy * player.bot_strafe * 0.45, \
+                        wux * player.bot_strafe * 0.45
             else:
-                mx, my = -ay * player.bot_strafe, ax * player.bot_strafe
-            shoot = los and distance < 720
-            player.bot_target = target.id
+                # Lead the target by roughly the bullet's flight time.
+                tof = distance / max(1.0, player.stats.bullet_speed)
+                lead = 0.75 * skill
+                px = target.x + target.inp.mx * target.effective_speed() * tof * lead
+                py = target.y + target.inp.my * target.effective_speed() * tof * lead
+                jitter = (1.2 - skill) * 70.0
+                ax, ay = _unit(px - player.x + self.rng.uniform(-jitter, jitter),
+                               py - player.y + self.rng.uniform(-jitter, jitter))
+                if has_los:
+                    shoot_range = min(900.0, max(720.0, self._bot_wall_range(player)))
+                    shoot = distance < shoot_range
+                    if body_clear:
+                        if distance > 340:
+                            mx, my = tox, toy
+                        elif distance < 165:
+                            mx, my = -tox * 0.85, -toy * 0.85
+                        else:
+                            mx, my = -toy * player.bot_strafe, tox * player.bot_strafe
+                # (no body-sized firing line: the path move above stands,
+                # the bot keeps shooting through the gap while it walks)
 
         if self.zone is not None and self.zone.active:
             zx, zy = self.zone.center
@@ -627,26 +896,24 @@ class Simulation:
                 ux, uy = _unit(zdx, zdy) if zdist > 1 else (1.0, 0.0)
                 mx += ux * 1.6
                 my += uy * 1.6
-        mx, my = _unit(mx, my)
-        # Don't walk face-first into walls: probe ahead and turn towards the
-        # first open direction, preferring the bot's strafe side so it picks
-        # one way around instead of dithering left and right in place.
-        probe = PLAYER_RADIUS + 14.0
-        if self.world.collides(player.x + mx * probe, player.y + my * probe,
-                               PLAYER_RADIUS):
-            side = 1.0 if player.bot_strafe >= 0 else -1.0
-            for turn in (0.55, -0.55, 1.1, -1.1, 1.7, -1.7):
-                angle = turn * side
-                ux = mx * math.cos(angle) - my * math.sin(angle)
-                uy = mx * math.sin(angle) + my * math.cos(angle)
-                if not self.world.collides(player.x + ux * probe,
-                                           player.y + uy * probe,
-                                           PLAYER_RADIUS):
-                    mx, my = ux, uy
-                    break
-        dash = (player.dash_cd <= 0 and target is not None
-                and 200 < math.hypot(target.x - player.x, target.y - player.y) < 460
-                and self.rng.random() < 0.035 * skill)
+        mx, my = _unit_or_zero(mx, my)
+        if player.bot_escape is not None and wall_point is None:
+            mx, my = player.bot_escape
+        else:
+            mx, my = self._bot_avoid(player, mx, my)
+
+        dash = False
+        if player.dash_cd <= 0 and target is not None \
+                and 200 < math.hypot(target.x - player.x,
+                                     target.y - player.y) < 460 \
+                and self.rng.random() < 0.035 * skill:
+            if "ghost_dash" in player.flags or not (mx or my) \
+                    or world.segment_clear(
+                        player.x, player.y,
+                        player.x + mx * 110, player.y + my * 110,
+                        PLAYER_RADIUS, step=12.0):
+                dash = True
+        player.bot_wanted_move = bool(mx or my)
         player.inp = InputState(mx=mx, my=my, ax=ax, ay=ay,
                                 shoot=shoot, dash=dash)
 
@@ -987,10 +1254,13 @@ class Simulation:
     def _nearest_enemy(self, player: Player, max_distance: float = 1e9) -> Player | None:
         best: Player | None = None
         best_d = max_distance
+        bullet_radius = BULLET_RADIUS * player.stats.bullet_size
         for enemy in self.enemies_of(player):
             d = math.hypot(enemy.x - player.x, enemy.y - player.y)
             if d < best_d and (self.world is None or
-                               not self.world.line_blocked(player.x, player.y, enemy.x, enemy.y)):
+                               not self.world.line_blocked(
+                                   player.x, player.y, enemy.x, enemy.y,
+                                   radius=bullet_radius)):
                 best, best_d = enemy, d
         return best
 

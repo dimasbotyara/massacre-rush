@@ -116,3 +116,51 @@ def test_decode_snapshot_is_defensive() -> None:
     assert snapshot["z"] == {}
     assert snapshot["res"] is None
     assert snapshot["sc"] == [2, 1]
+
+
+def test_wire_decoders_survive_malformed_payloads() -> None:
+    """Junk over the wire must fall back to defaults, never crash the
+    client/server loop (these all raised before)."""
+    snapshot = decode_snapshot({
+        "p": "fighting", "r": "abc", "pt": "soon", "rt": None,
+        "sc": "ab", "pl": 123, "b": "junk", "m": None, "o": {"x": 1},
+    })
+    assert snapshot["r"] == 1
+    assert snapshot["pt"] == 0.0 and snapshot["rt"] == 300.0
+    assert snapshot["sc"] == [0, 0]
+    assert snapshot["pl"] == [] and snapshot["b"] == []
+    # a one-element score list must still pad out (HUD indexes sc[1])
+    assert decode_snapshot({"sc": [3]})["sc"] == [3, 0]
+    assert decode_snapshot({"sc": ["x", 2.9]})["sc"] == [0, 2]
+
+    for junk in ([1, 2], "junk", 42, {"m": "junk", "a": [None, "y"], "s": "abc"},
+                 {"m": [float("nan"), float("inf")], "a": [0, 0]}):
+        state = InputState.from_dict(junk)  # must not raise
+        assert state.mx == state.mx and abs(state.mx) != float("inf")
+        assert state.seq == 0 or isinstance(state.seq, int)
+    assert InputState.from_dict({"m": [9, 9], "s": "12"}).seq == 12
+
+    for junk in ([1], "settings", 7, {"rounds": float("inf"), "player_team": 7},
+                 {"player_team": True}):
+        settings = GameSettings.from_dict(junk)  # must not raise
+        assert settings.rounds == 5
+        assert settings.player_team == 0
+    training = GameSettings.from_dict({"training": True, "player_team": 1})
+    assert training.player_team == 1
+    assert GameSettings(training=True, player_team=1).to_dict()["player_team"] == 1
+    assert Ev.ROOM_LOBBY == "room:lobby"
+
+    # numeric fields the renderer/HUD float()-cast are coerced at the
+    # trust boundary, so junk positions/health cannot crash a frame
+    snap = decode_snapshot({
+        "pl": [{"i": "a", "x": "east", "y": None, "h": float("inf")}],
+        "b": [[["unhashable"], "left", None, "vx", "vy", 0, "big"]],
+        "m": [[1, {}, "up", "soon"]],
+        "z": {"x": "here", "r": None, "a": 1},
+        "kf": [{"id": 1, "t": "just now"}],
+    })
+    assert snap["pl"][0]["x"] == 0.0 and snap["pl"][0]["h"] == 0.0
+    assert snap["b"][0][0] == 0 and snap["b"][0][1] == 0.0
+    assert snap["b"][0][6] == 0.0 and snap["m"][0][3] == 0.0
+    assert snap["z"]["x"] == 0.0 and snap["z"]["r"] == 0.0
+    assert snap["kf"][0]["t"] == 0.0

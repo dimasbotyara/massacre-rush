@@ -20,6 +20,7 @@ from .constants import (
     DEFAULT_PORT,
     INPUT_SEND_RATE,
     SNAPSHOT_RATE,
+    TEAM_A,
     VERSION,
     GameSettings,
     InputState,
@@ -31,6 +32,15 @@ from .network.protocol import decode_snapshot, invite_url, local_ip
 from .network.server import start_server_thread
 from .render import HUD, AssetStore, Renderer
 from .ui import UIContext, screens
+
+
+def _num(value: Any, default: float = 0.0) -> float:
+    """float() that survives junk snapshot values (NaN/inf/None/str)."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return number if number == number and abs(number) != float("inf") else default
 
 
 class App:
@@ -67,7 +77,7 @@ class App:
         self.training_settings: dict[str, Any] = {
             "mode": "1v1", "rounds": 3,
             "bot_difficulty": "normal", "zone_enabled": True,
-            "training": True,
+            "training": True, "player_team": TEAM_A,
         }
         self.clock = pygame.time.Clock()
         self.fps = 0
@@ -451,43 +461,57 @@ class App:
                              / max(0.001, self._snapshot_interval)))
         result = dict(current)
 
-        old_players = {str(p.get("i")): p for p in previous.get("pl", [])
+        prev_players = previous.get("pl")
+        if not isinstance(prev_players, list):
+            prev_players = []
+        old_players = {str(p.get("i")): p for p in prev_players
                        if isinstance(p, dict)}
+        cur_players = current.get("pl")
+        if not isinstance(cur_players, list):
+            cur_players = []
         players = []
-        for player in current.get("pl", []):
+        for player in cur_players:
             if not isinstance(player, dict):
                 continue
             old = old_players.get(str(player.get("i")))
             if old is None:
                 players.append(player)
                 continue
-            x0, y0 = float(old.get("x", 0)), float(old.get("y", 0))
-            x1, y1 = float(player.get("x", 0)), float(player.get("y", 0))
+            x0, y0 = _num(old.get("x", 0)), _num(old.get("y", 0))
+            x1, y1 = _num(player.get("x", 0)), _num(player.get("y", 0))
             if math.hypot(x1 - x0, y1 - y0) > 320:
                 players.append(player)
                 continue
             blended = dict(player)
             blended["x"] = round(x0 + (x1 - x0) * alpha, 1)
             blended["y"] = round(y0 + (y1 - y0) * alpha, 1)
-            a0, a1 = float(old.get("a", 0)), float(player.get("a", 0))
+            a0, a1 = _num(old.get("a", 0)), _num(player.get("a", 0))
             delta = (a1 - a0 + math.pi) % (2 * math.pi) - math.pi
             blended["a"] = round(a0 + delta * alpha, 2)
             players.append(blended)
         result["pl"] = players
 
-        old_bullets = {b[0]: b for b in previous.get("b", [])
-                       if isinstance(b, list) and len(b) >= 3}
+        prev_bullets = previous.get("b")
+        if not isinstance(prev_bullets, list):
+            prev_bullets = []
+        old_bullets = {b[0]: b for b in prev_bullets
+                       if isinstance(b, list) and len(b) >= 3
+                       and isinstance(b[0], (str, int, float))}
+        cur_bullets = current.get("b")
+        if not isinstance(cur_bullets, list):
+            cur_bullets = []
         bullets = []
-        for bullet in current.get("b", []):
+        for bullet in cur_bullets:
             if not isinstance(bullet, list) or len(bullet) < 3:
                 bullets.append(bullet)
                 continue
-            old = old_bullets.get(bullet[0])
+            old = old_bullets.get(bullet[0]) \
+                if isinstance(bullet[0], (str, int, float)) else None
             if old is None:
                 bullets.append(bullet)
                 continue
-            x0, y0 = float(old[1]), float(old[2])
-            x1, y1 = float(bullet[1]), float(bullet[2])
+            x0, y0 = _num(old[1]), _num(old[2])
+            x1, y1 = _num(bullet[1]), _num(bullet[2])
             if math.hypot(x1 - x0, y1 - y0) > 500:
                 bullets.append(bullet)
                 continue
@@ -497,12 +521,13 @@ class App:
             bullets.append(blended)
         result["b"] = bullets
 
-        old_zone, zone = previous.get("z") or {}, current.get("z") or {}
+        old_zone = previous.get("z") if isinstance(previous.get("z"), dict) else {}
+        zone = current.get("z") if isinstance(current.get("z"), dict) else {}
         if old_zone.get("a") and zone.get("a"):
             smooth = dict(zone)
-            r0, r1 = float(old_zone.get("r", 0)), float(zone.get("r", 0))
-            cx0, cy0 = float(old_zone.get("x", 0)), float(old_zone.get("y", 0))
-            cx1, cy1 = float(zone.get("x", 0)), float(zone.get("y", 0))
+            r0, r1 = _num(old_zone.get("r", 0)), _num(zone.get("r", 0))
+            cx0, cy0 = _num(old_zone.get("x", 0)), _num(old_zone.get("y", 0))
+            cx1, cy1 = _num(zone.get("x", 0)), _num(zone.get("y", 0))
             if abs(r1 - r0) < 300:
                 smooth["r"] = round(r0 + (r1 - r0) * alpha, 1)
             if math.hypot(cx1 - cx0, cy1 - cy0) < 300:

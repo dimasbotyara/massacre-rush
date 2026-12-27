@@ -53,6 +53,13 @@ def _clean_name(raw: Any) -> str:
     return str(raw or "Player").strip()[:MAX_NAME_LENGTH] or "Player"
 
 
+def _as_dict(data: Any) -> dict[str, Any]:
+    """Socket payloads are untrusted JSON: a client sending a list/string
+    where an object belongs must not crash the handler, it just means
+    "no fields"."""
+    return data if isinstance(data, dict) else {}
+
+
 @dataclass
 class Member:
     id: str
@@ -171,8 +178,12 @@ class Room:
     def rebalance(self) -> None:
         """After a mode change, place everyone into valid slots deterministically."""
         ordered = sorted(self.players(), key=lambda m: m.joined_at)
+        # The anchor (earliest member, normally the host) keeps the side
+        # picked at creation: training hosts may have chosen BRAVO.
+        anchor_team = self.settings.player_team if self.settings.training \
+            else TEAM_A
         for member in ordered:
-            member.team = TEAM_A
+            member.team = anchor_team
             member.slot = 0
         for member in ordered[1:]:
             used = {(m.team, m.slot) for m in self.players() if m is not member}
@@ -382,6 +393,7 @@ class GameServer:
         self.sio.on(Ev.ROOM_TEAM, self.on_room_team)
         self.sio.on(Ev.ROOM_READY, self.on_room_ready)
         self.sio.on(Ev.ROOM_START, self.on_room_start)
+        self.sio.on(Ev.ROOM_LOBBY, self.on_room_lobby)
         self.sio.on(Ev.ROOM_SPECTATE, self.on_room_spectate)
         self.sio.on(Ev.GAME_INPUT, self.on_game_input)
         self.sio.on(Ev.GAME_PICK, self.on_game_pick)
@@ -421,7 +433,7 @@ class GameServer:
         self.sessions.pop(sid, None)
 
     async def on_auth(self, sid: str, data: dict[str, Any] | None = None) -> None:
-        data = data or {}
+        data = _as_dict(data)
         session = self.sessions.setdefault(
             sid, Session(sid=sid, client_id=uuid.uuid4().hex[:12], name="Player"))
         session.name = _clean_name(data.get("name") or session.name)
@@ -478,7 +490,7 @@ class GameServer:
                                            "version": VERSION}, to=sid)
 
     async def on_room_create(self, sid: str, data: dict[str, Any] | None = None) -> None:
-        data = data or {}
+        data = _as_dict(data)
         session = self.sessions.get(sid)
         if not session:
             return
@@ -489,9 +501,14 @@ class GameServer:
             settings = GameSettings.from_dict(data.get("settings"))
             settings.room_name = str(data.get("name") or settings.room_name)[:40]
             code = self._new_code()
+            # Training hosts pick their side up front (e.g. the two-man
+            # BRAVO side of a 1v2); normal hosts start on ALPHA and can
+            # still switch in the lobby.  Slot 0 exists on both teams in
+            # every mode, and ``player_team`` is validated to 0/1.
+            host_team = settings.player_team if settings.training else TEAM_A
             member = Member(
                 id=session.client_id, name=_clean_name(data.get("name") or session.name),
-                team=TEAM_A, slot=0, token=secrets.token_urlsafe(24),
+                team=host_team, slot=0, token=secrets.token_urlsafe(24),
                 sid=sid, is_host=True,
             )
             room = Room(code, settings, member, self.name, self.port)
@@ -508,7 +525,7 @@ class GameServer:
         await self._broadcast_room_list()
 
     async def on_room_join(self, sid: str, data: dict[str, Any] | None = None) -> None:
-        data = data or {}
+        data = _as_dict(data)
         session = self.sessions.get(sid)
         if not session:
             return
@@ -555,7 +572,7 @@ class GameServer:
         session = self.sessions.get(sid)
         if not session:
             return
-        payload = data or {}
+        payload = _as_dict(data)
         code = normalize_room_code(payload.get("code") or payload.get("room"))
         room = self.rooms.get(code)
         if not room:
@@ -629,25 +646,38 @@ class GameServer:
         if not room or not member or not member.is_host or room.phase != "lobby":
             await self._error(sid, "error.not_host")
             return
-        changes = (data or {}).get("settings")
+        changes = _as_dict(data).get("settings")
         if not isinstance(changes, dict):
             await self._error(sid, "error.invalid_settings")
             return
         with self.lock:
             updated = room.settings.sanitized_update(changes)
             mode_changed = updated.mode != room.settings.mode
+            team_changed = updated.training \
+                and updated.player_team != room.settings.player_team
             room.settings = updated
             if mode_changed:
+                # rebalance anchors the host on player_team for training
                 room.rebalance()
+            elif team_changed:
+                host = room.members.get(room.host_id)
+                if host is not None and not host.is_spectator:
+                    occupied = any(
+                        m.team == updated.player_team and m.slot == 0
+                        and m is not host for m in room.players())
+                    if not occupied:
+                        host.team, host.slot = updated.player_team, 0
         await self.sio.emit(Ev.NOTIFY, {"key": "notify.settings_updated"}, room=room.code)
         await self._broadcast_state(room)
         await self._broadcast_room_list()
 
     async def on_room_team(self, sid: str, data: dict[str, Any] | None = None) -> None:
         room, member, _ = self._room_of(sid)
-        if not room or not member or room.phase != "lobby":
+        # Spectators watch only: they must never be able to claim a team
+        # slot by sending this event directly.
+        if not room or not member or member.is_spectator or room.phase != "lobby":
             return
-        data = data or {}
+        data = _as_dict(data)
         try:
             team, slot = int(data.get("team")), int(data.get("slot"))
         except (TypeError, ValueError):
@@ -702,6 +732,26 @@ class GameServer:
         await self._broadcast_state(room)
         await self._send_draft(room)
 
+    async def on_room_lobby(self, sid: str, data: Any = None) -> None:
+        """Return a finished match's room to the lobby (the results
+        screen's BACK TO LOBBY button — it used to leave the room
+        entirely, despite the label).  Any participant may ask once the
+        match is over; bots are removed and everyone readies up again."""
+        room, member, _ = self._room_of(sid)
+        if not room or not member or member.is_spectator or not room.sim \
+                or room.sim.phase != "game_over":
+            return
+        with self.lock:
+            room.sim = None
+            room.phase = "lobby"
+            for bot in [m for m in room.members.values() if m.is_bot]:
+                room.members.pop(bot.id, None)
+                self._drop_token(bot)
+            for player in room.players():
+                player.ready = False
+        await self._broadcast_state(room)
+        await self._broadcast_room_list()
+
     async def on_game_input(self, sid: str, data: dict[str, Any] | None = None) -> None:
         room, member, _ = self._room_of(sid)
         if (not room or not member or member.is_spectator or not room.sim
@@ -713,7 +763,7 @@ class GameServer:
         room, member, _ = self._room_of(sid)
         if not room or not member or member.is_spectator or not room.sim:
             return
-        card = str((data or {}).get("id") or "")
+        card = str(_as_dict(data).get("id") or "")
         if not room.sim.pick(member.id, card):
             await self._error(sid, "error.invalid_pick")
             return

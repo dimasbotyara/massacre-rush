@@ -370,8 +370,8 @@ def draw_training(ui: UIContext, app: Any) -> None:
     settings = app.training_settings
     col = (panel.width - 140) // 2
     x1, x2 = panel.x + 50, panel.x + 90 + col
-    y = panel.y + 130
-    step = 78
+    y = panel.y + 122
+    step = 68
 
     ui.icon(surface, (x1 - 34, y + 6), "bug", 26, theme.GREEN)
     modes = list(MODE_ORDER)
@@ -435,11 +435,20 @@ def draw_training(ui: UIContext, app: Any) -> None:
         settings["map_name"] = ""
     y += step
 
-    ui.icon(surface, (x1 - 34, y + 6), "info", 26, theme.MUTED)
+    # Your side: fight for either team — previously training always put
+    # the human on ALPHA, even in 1v2 where ALPHA is the lone slot.
+    ui.icon(surface, (x1 - 34, y + 6), "users", 26, theme.GREEN)
+    team_options = [t("lobby.team_a"), t("lobby.team_b")]
+    team_index = 1 if settings.get("player_team") == 1 else 0
+    new_team = ui.picker(surface, pygame.Rect(x1, y, col, 40),
+                         team_options, team_index, t("training.team"))
+    settings["player_team"] = new_team
+
+    ui.icon(surface, (x2 - 34, y + 6), "info", 26, theme.MUTED)
     hint_y = y + 4
     for line in app.assets.wrap(t("training.hint"), "ui", 15,
-                                theme.MUTED, 2 * col - 10):
-        surface.blit(line, (x1, hint_y))
+                                theme.MUTED, col - 10):
+        surface.blit(line, (x2, hint_y))
         hint_y += line.get_height() + 4
 
     if ui.button(surface, pygame.Rect(panel.centerx - 205,
@@ -654,7 +663,10 @@ def draw_lobby(ui: UIContext, app: Any) -> None:
             else:
                 ui.label(surface, (slot_rect.x + 12, slot_rect.y + 6),
                          t("lobby.empty_slot"), 15, theme.MUTED)
-                if app.local_id and is_host is False:
+                # Anyone *playing* may take an empty slot — including the
+                # host, who used to be stuck on ALPHA forever.  Spectators
+                # (no team slot to take) get no button.
+                if app.local_id and not getattr(app, "spectating", False):
                     if ui.button(surface, pygame.Rect(slot_rect.right - 84,
                                                       slot_rect.y + 2, 78, 32),
                                  "+", size=16):
@@ -780,7 +792,13 @@ def draw_lobby(ui: UIContext, app: Any) -> None:
                  icon="check" if not ready else "rotate-ccw", primary=not ready):
         app.net.set_ready(not ready)
     missing = settings.max_players - len(players)
-    if missing > 0:
+    if settings.training:
+        # Training rooms come back to the lobby empty-handed (after a
+        # match): the server fills the bot slots on start, so the host
+        # must be able to press START without a full house.
+        hint = app.assets.fit_text(t("training.hint"), 330,
+                                   "ui", 18, theme.GREEN)
+    elif missing > 0:
         hint = app.assets.fit_text(t("lobby.need_players", n=missing), 330,
                                    "ui", 18, theme.GOLD)
     elif not all(p.get("ready") for p in players):
@@ -795,7 +813,9 @@ def draw_lobby(ui: UIContext, app: Any) -> None:
         if ui.button(surface, pygame.Rect(bottom.right - 470, bottom.y + 20,
                                           260, 52),
                      t("lobby.start"), icon="play", primary=True,
-                     disabled=not (missing <= 0 and all(p.get("ready") for p in players))):
+                     disabled=not (settings.training
+                                   or (missing <= 0
+                                       and all(p.get("ready") for p in players)))):
             app.net.start_match()
     if ui.button(surface, pygame.Rect(bottom.right - 190, bottom.y + 20, 190, 52),
                  t("lobby.leave"), icon="door-open"):
@@ -1059,10 +1079,18 @@ def draw_results(ui: UIContext, app: Any, dt: float) -> None:
                                  t("result.rematch"), icon="rotate-ccw",
                                  primary=True):
             app.net.rematch()
+        # Participants really return to the lobby (server-side, keeping
+        # their slots); spectators have no match slot to return with, so
+        # for them the button stays an honest "leave".
+        spectating = bool(getattr(app, "spectating", False))
         if ui.button(surface, pygame.Rect(width // 2 + 10, height // 2 + 54,
                                          220, 50),
-                     t("result.back_to_lobby"), icon="door-open"):
-            app.leave_room()
+                     t("game.quit_to_menu") if spectating
+                     else t("result.back_to_lobby"), icon="door-open"):
+            if spectating:
+                app.leave_room()
+            else:
+                app.net.to_lobby()
     if getattr(app, "scoreboard_open", False):
         scale = max(0.85, min(1.4, width / 1280))
         app.hud.draw_scoreboard(

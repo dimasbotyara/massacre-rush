@@ -16,6 +16,7 @@ stores ``index * 4 + quarter-turns`` per cell.
 
 from __future__ import annotations
 
+import heapq
 import math
 import random
 from collections import deque
@@ -23,6 +24,7 @@ from dataclasses import dataclass
 from typing import Any, Iterable
 
 from .constants import (
+    BULLET_RADIUS,
     TILE_SIZE,
     WORLD_COLS,
     WORLD_ROWS,
@@ -254,16 +256,160 @@ class World:
         return (max(radius, min(self.width_px - radius, x)),
                 max(radius, min(self.height_px - radius, y)))
 
+    def segment_clear(self, x1: float, y1: float, x2: float, y2: float,
+                      radius: float, step: float = 16.0) -> bool:
+        """True when a circle of ``radius`` can travel the segment without
+        touching any blocking pixel (sampled along the whole flight path,
+        exactly like a bullet).  Used to smooth bot waypoints and to test
+        whether the bot itself — not just a bullet — fits through a gap."""
+        return self.first_blocker(x1, y1, x2, y2, radius=radius,
+                                  step=step) is None
+
     def line_blocked(self, x1: float, y1: float, x2: float, y2: float,
-                     step: float = 24.0) -> bool:
+                     step: float = 12.0, radius: float = BULLET_RADIUS) -> bool:
+        """Pixel-accurate line of sight for a shot of ``radius``.
+
+        This used to test whole cells, which called every wall tile a
+        blocker even though its drawn band only covers part of the tile —
+        bots refused to shoot through the open lower half of a wall that a
+        human (and their bullets) pass through freely.  Sampling the
+        segment with the same circle test bullets use keeps the simulation
+        and the drawing in agreement.
+        """
+        return not self.segment_clear(x1, y1, x2, y2, radius=radius, step=step)
+
+    def first_blocker(self, x1: float, y1: float, x2: float, y2: float,
+                      radius: float = BULLET_RADIUS,
+                      step: float = 8.0) -> tuple[float, float, int, int] | None:
+        """First point along a segment where a circle hits solid pixels.
+
+        Returns ``(x, y, cx, cy)`` — the impact point and the cell that was
+        hit — or ``None`` when the path is clear.  Bots use the cell to tell
+        a crumbleable ``wall_damaged`` (shoot it) from an indestructible
+        wall (walk around it); a damaged cell wins when several cells touch
+        the same sample, mirroring how bullets crumble walls first.
+        """
         distance = math.hypot(x2 - x1, y2 - y1)
-        count = max(1, int(distance / step))
+        if distance <= 1e-6:
+            return None
+        count = max(1, math.ceil(distance / max(1.0, step)))
+        assert self.overlays is not None
         for i in range(1, count):
             t = i / count
-            cx, cy = self.cell_at(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)
-            if self.is_solid(cx, cy):
-                return True
-        return False
+            px = x1 + (x2 - x1) * t
+            py = y1 + (y2 - y1) * t
+            if not self.collides(px, py, radius):
+                continue
+            hit_cell: tuple[int, int] | None = None
+            min_cx = int((px - radius) // TILE_SIZE)
+            max_cx = int((px + radius) // TILE_SIZE)
+            min_cy = int((py - radius) // TILE_SIZE)
+            max_cy = int((py + radius) // TILE_SIZE)
+            for cy in range(min_cy, max_cy + 1):
+                for cx in range(min_cx, max_cx + 1):
+                    if not self.cell_hit(cx, cy, px, py, radius):
+                        continue
+                    if hit_cell is None:
+                        hit_cell = (cx, cy)
+                    if self.overlays[self.index(cx, cy)] == "wall_damaged":
+                        hit_cell = (cx, cy)
+                        break
+                if hit_cell is not None and self.overlays[self.index(*hit_cell)] \
+                        == "wall_damaged":
+                    break
+            if hit_cell is None:
+                hit_cell = self.cell_at(px, py)
+            return px, py, hit_cell[0], hit_cell[1]
+        return None
+
+    def find_path(self, start: tuple[int, int], end: tuple[int, int],
+                  allow_damaged: bool = False) -> list[tuple[int, int]] | None:
+        """A* over the tile grid from ``start`` to ``end`` (cell coords).
+
+        Returns the cells after ``start`` up to and including ``end``, or
+        ``None`` when no route exists.  Solid cells are impassable except
+        the start/goal cells themselves: a player can legitimately stand in
+        the open part of a banded wall cell, and the goal is usually an
+        enemy standing in one.  With ``allow_damaged`` a ``wall_damaged``
+        cell may be entered at a steep extra cost — the fallback route a
+        bot takes when the only way through is a wall it can shoot down.
+        Diagonal steps never cut corners through impassable cells.
+        """
+        assert self.solid is not None and self.overlays is not None
+
+        def clamp(cell: tuple[int, int]) -> tuple[int, int]:
+            return (max(0, min(self.cols - 1, cell[0])),
+                    max(0, min(self.rows - 1, cell[1])))
+
+        start, end = clamp(start), clamp(end)
+        if start == end:
+            return []
+
+        def enter_cost(cell: tuple[int, int]) -> float | None:
+            """Cost of stepping onto ``cell``; ``None`` when impassable."""
+            if cell == start or cell == end:
+                return 1.0
+            i = self.index(*cell)
+            if not self.solid[i]:
+                return 1.0
+            if allow_damaged and self.overlays[i] == "wall_damaged":
+                return 7.0
+            return None
+
+        def heuristic(cell: tuple[int, int]) -> float:
+            dx = abs(cell[0] - end[0])
+            dy = abs(cell[1] - end[1])
+            return max(dx, dy) + (math.sqrt(2.0) - 1.0) * min(dx, dy)
+
+        size = self.cols * self.rows
+        g_score = [math.inf] * size
+        came_from: dict[int, int] = {}
+        start_i = self.index(*start)
+        g_score[start_i] = 0.0
+        counter = 0
+        heap: list[tuple[float, int, tuple[int, int]]] = [
+            (heuristic(start), counter, start)]
+        closed: set[int] = set()
+        steps = ((1, 0), (0, 1), (-1, 0), (0, -1),
+                 (1, 1), (1, -1), (-1, 1), (-1, -1))
+        while heap:
+            _, _, cell = heapq.heappop(heap)
+            cell_i = self.index(*cell)
+            if cell_i in closed:
+                continue
+            closed.add(cell_i)
+            if cell == end:
+                path: list[tuple[int, int]] = []
+                cursor = cell_i
+                while cursor != start_i:
+                    path.append((cursor % self.cols, cursor // self.cols))
+                    cursor = came_from[cursor]
+                path.reverse()
+                return path
+            for dx, dy in steps:
+                nxt = (cell[0] + dx, cell[1] + dy)
+                if not self.in_bounds(*nxt):
+                    continue
+                cost = enter_cost(nxt)
+                if cost is None:
+                    continue
+                if dx and dy:
+                    # no corner cutting: both orthogonal neighbours must
+                    # also be enterable
+                    side_x = (cell[0] + dx, cell[1])
+                    side_y = (cell[0], cell[1] + dy)
+                    if enter_cost(side_x) is None or enter_cost(side_y) is None:
+                        continue
+                    cost *= math.sqrt(2.0)
+                nxt_i = self.index(*nxt)
+                tentative = g_score[cell_i] + cost
+                if tentative >= g_score[nxt_i]:
+                    continue
+                g_score[nxt_i] = tentative
+                came_from[nxt_i] = cell_i
+                counter += 1
+                heapq.heappush(heap, (tentative + heuristic(nxt), counter, nxt))
+        return None
 
     # -- points ------------------------------------------------------------
     def spawn_points(self, team: int, count: int) -> list[tuple[float, float]]:
