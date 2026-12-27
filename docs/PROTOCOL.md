@@ -80,8 +80,8 @@ spawns and rotational symmetry are identical.
   "o": [[id, x, y, ttl]],    // health orbs
   "kf": [{ "id": 1, "k": "Nova", "v": "BOT Vex", "i": "crosshair",
            "w": "bullet", "kt": 0, "vt": 1, "t": 108.2, "r": 2 }],
-  "z": {"x": 0, "y": 0, "r": 0, "rf": 1271, "a": 0, "s": 0,
-        "d": 2, "next": 150, "t0": 105, "t1": 120, "t2": 230},
+  "z": {"x": 900, "y": 600, "r": 1038, "tx": 720, "ty": 400, "tr": 644,
+        "a": 1, "ph": 1, "s": 0, "d": 2, "next": 147, "t0": 105},
   "res": null,               // round result during round_end
   "mw": null                 // match winner during game_over
 }

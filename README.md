@@ -1,6 +1,6 @@
 # 💥 Massacre Rush
 
-> 🎮 **A round-based, networked, top-down roguelite arena shooter** — 1v1, 1v2 and 2v2, with a huge upgrade draft, an escalating ☠️ dead zone, a hand-drawn scribble-dungeon arena, bot training, live spectators, a `Tab` scoreboard, an icon kill feed, LAN auto-discovery, automatic reconnects, two languages and releases for Windows / Linux / macOS.
+> 🎮 **A round-based, networked, top-down roguelite arena shooter** — 1v1, 1v2 and 2v2, with a huge upgrade draft, an escalating 🟢 safe zone, a hand-drawn scribble-dungeon arena, bot training, live spectators, a `Tab` scoreboard, an icon kill feed, LAN auto-discovery, automatic reconnects, two languages and releases for Windows / Linux / macOS.
 
 Built with **Python + pygame + Socket.IO**, using only the individual PNG files of Kenney's *Scribble Dungeons* (`PNG/Default (64px)`) — never tinted, never sliced from `Preview.png`! 🖼️
 
@@ -21,7 +21,7 @@ Built with **Python + pygame + Socket.IO**, using only the individual PNG files 
 | 🃏 **91 upgrades** | 6 categories, 4 rarities, stack limits, special flags (homing, chain lightning, orbital drones, explosive rounds, vampirism, second wind, …) |
 | 🎲 **Unique drafts** | Every player gets their own deterministic, non-overlapping random hand of 3 cards each round |
 | 🌟 **Solo bonus** | A team of one gets **+1 extra pick on every second round**: round 1 → 1 pick, round 2 → 2 picks, round 3 → 1, round 4 → 2 … |
-| ☠️ **Dead zone** | Appears at 1:45 at a random point and slowly drifts toward another random point; touches the walls at 2:00, floods the whole map by 3:50; damage ramps **2 → 5 → 10 → 25 HP/s** |
+| 🟢 **Safe zone** | Battle-royale style: a big safe circle appears at 1:45 (**outside** it hurts), then it repeatedly waits and shrinks toward a new smaller circle until a tiny **final zone** remains; damage outside ramps **2 → 5 → 10 → 16 → 25 → 40 HP/s**, bots rotate with it |
 | ⏱️ **5:00 decider** | When the **round** hits 5:00 the team with the higher **average health** wins that round (in 1v2 the duo's HP is summed and divided by 2) — health never decides the whole match |
 | 🏆 **Matches** | Best-of-N rounds, majority clinch, persistent builds between rounds, rematch |
 | 🌐 **Networking** | Authoritative 30 Hz server, compact 15 Hz snapshots, client-side interpolation, hit effects & particles |
@@ -126,26 +126,26 @@ Rarities: ⚪ Common · 🔵 Rare · 🟣 Epic · 🟡 Legendary.
 
 ---
 
-## ☠️ Dead zone timeline
+## 🟢 Safe zone timeline (battle-royale style)
 
-If a round drags on, a growing circle of death spawns at a **random point** on the map, slowly drifts toward a **second random point** and floods the arena:
+If a round drags on, a **safe zone** appears: inside the glowing circle you are fine, **outside** it you take escalating damage. The zone then repeatedly **waits** (the next, smaller circle is shown dashed white) and **shrinks** toward it:
 
 | Round time | What happens |
 | :--- | --- |
-| `0:00 – 1:45` | 😌 No zone |
-| `1:45` | 🔴 Circle appears and starts growing slowly |
-| `2:00` | 🧱 First contact with the arena walls |
-| `2:30` | 💀 Damage escalates **2 → 5 HP/s** |
-| `3:15` | 💀💀 Damage escalates **5 → 10 HP/s** |
-| `3:50` | 🌊 The circle covers the **entire map** |
-| `4:00` | ☠️ Damage escalates **10 → 25 HP/s** |
+| `0:00 – 1:45` | 😌 No zone yet (the first circles are previewed dashed) |
+| `1:45` | 🟢 The first big circle appears; outside now hurts **2 HP/s** |
+| `~2:00` | 🔁 First **shrink** toward a new, smaller circle — outside **5 HP/s** |
+| `~2:40` | 🔁 Shrink again — outside **10 HP/s** |
+| `~3:10` | 🔁 Shrink again — outside **16 HP/s** |
+| `~3:30` | 🔁 Shrink again — outside **25 HP/s** |
+| `~3:50` | 🏁 **Final zone** (tiny circle) — outside **40 HP/s** |
 | `5:00` | ⏱️ Round ends — highest **average team HP** wins |
 
-All timings scale with the configured round length and zone speed. `zone_enabled`, `zone_start`, `zone_speed`, `friendly_fire`, `solo_bonus` and more are adjustable in the lobby. The damage values (`2 / 5 / 10 / 25`) live in `massacre_rush/constants.py` and are covered by tests.
+All timings scale with the configured round length and zone speed. `zone_enabled`, `zone_start`, `zone_speed`, `friendly_fire`, `solo_bonus` and more are adjustable in the lobby. The damage values (`2 / 5 / 10 / 16 / 25 / 40`) live in `massacre_rush/constants.py` and are covered by tests. Training bots play around it too: zoners live on the edge and pre-rotate during waits, holders guard the zone heart, everyone else rotates in when caught outside.
 
 **Health tiebreak:** `team_average = Σ(player.hp) / team_size`. In 1v2 the two players' health is added and divided by 2, then compared with the solo player. Equal averages = 🤝 draw, no score.
 
-**Every round is played:** the match always runs its full number of rounds — losing 0:2 never forfeits the third round (it's a round-based shooter, like CS without the bomb). The winner is whoever takes more rounds; health and the dead zone only ever decide a single round.
+**Every round is played:** the match always runs its full number of rounds — losing 0:2 never forfeits the third round (it's a round-based shooter, like CS without the bomb). The winner is whoever takes more rounds; health and the safe zone only ever decide a single round.
 
 ---
 

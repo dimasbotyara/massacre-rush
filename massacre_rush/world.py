@@ -189,16 +189,26 @@ class World:
 
         Solid cells are tested through their sprite's pixel mask, so the
         hitbox matches the drawing instead of the whole 64-px tile.
+
+        This is the hottest function on the server (every bot probe, LOS
+        sample and bullet step lands here), so the cell range is clamped
+        to the grid up front — a circle reaching outside the arena is
+        solid by definition — and indexing is inlined instead of calling
+        ``is_solid``/``index``/``in_bounds`` per candidate cell.
         """
+        cols, rows = self.cols, self.rows
         min_cx = int((x - radius) // TILE_SIZE)
         max_cx = int((x + radius) // TILE_SIZE)
         min_cy = int((y - radius) // TILE_SIZE)
         max_cy = int((y + radius) // TILE_SIZE)
+        if min_cx < 0 or min_cy < 0 or max_cx >= cols or max_cy >= rows:
+            return True
+        solid = self.solid
+        assert solid is not None
         for cy in range(min_cy, max_cy + 1):
+            base = cy * cols
             for cx in range(min_cx, max_cx + 1):
-                if not self.is_solid(cx, cy):
-                    continue
-                if self._cell_blocks(cx, cy, x, y, radius):
+                if solid[base + cx] and self._cell_blocks(cx, cy, x, y, radius):
                     return True
         return False
 
@@ -334,81 +344,89 @@ class World:
         cell may be entered at a steep extra cost — the fallback route a
         bot takes when the only way through is a wall it can shoot down.
         Diagonal steps never cut corners through impassable cells.
+
+        Implementation note: enter-costs are precomputed into one flat list
+        per call and the search works on raw indices (no per-neighbour
+        ``enter_cost``/``heuristic``/``index`` function calls).  Bots repath
+        several times a second; the old version spent most of its time in
+        those calls (see the server profile in the PR).
         """
         assert self.solid is not None and self.overlays is not None
-
-        def clamp(cell: tuple[int, int]) -> tuple[int, int]:
-            return (max(0, min(self.cols - 1, cell[0])),
-                    max(0, min(self.rows - 1, cell[1])))
-
-        start, end = clamp(start), clamp(end)
-        if start == end:
+        cols, rows = self.cols, self.rows
+        sx = min(max(start[0], 0), cols - 1)
+        sy = min(max(start[1], 0), rows - 1)
+        ex = min(max(end[0], 0), cols - 1)
+        ey = min(max(end[1], 0), rows - 1)
+        if (sx, sy) == (ex, ey):
             return []
+        size = cols * rows
+        start_i = sy * cols + sx
+        goal_i = ey * cols + ex
+        solid, overlays = self.solid, self.overlays
+        costs = [math.inf] * size
+        for i in range(size):
+            if i == start_i or i == goal_i or not solid[i]:
+                costs[i] = 1.0
+            elif allow_damaged and overlays[i] == "wall_damaged":
+                costs[i] = 7.0
 
-        def enter_cost(cell: tuple[int, int]) -> float | None:
-            """Cost of stepping onto ``cell``; ``None`` when impassable."""
-            if cell == start or cell == end:
-                return 1.0
-            i = self.index(*cell)
-            if not self.solid[i]:
-                return 1.0
-            if allow_damaged and self.overlays[i] == "wall_damaged":
-                return 7.0
-            return None
+        diag = math.sqrt(2.0)
+        octile_k = diag - 1.0
 
-        def heuristic(cell: tuple[int, int]) -> float:
-            dx = abs(cell[0] - end[0])
-            dy = abs(cell[1] - end[1])
-            return max(dx, dy) + (math.sqrt(2.0) - 1.0) * min(dx, dy)
+        def heuristic(cx: int, cy: int) -> float:
+            dx = abs(cx - ex)
+            dy = abs(cy - ey)
+            return max(dx, dy) + octile_k * min(dx, dy)
 
-        size = self.cols * self.rows
         g_score = [math.inf] * size
-        came_from: dict[int, int] = {}
-        start_i = self.index(*start)
+        came_from = [-1] * size
+        closed = bytearray(size)
         g_score[start_i] = 0.0
         counter = 0
-        heap: list[tuple[float, int, tuple[int, int]]] = [
-            (heuristic(start), counter, start)]
-        closed: set[int] = set()
-        steps = ((1, 0), (0, 1), (-1, 0), (0, -1),
-                 (1, 1), (1, -1), (-1, 1), (-1, -1))
+        heap: list[tuple[float, int, int]] = [
+            (heuristic(sx, sy), counter, start_i)]
+        # (dx, dy, index delta) in the same order the old version used.
+        steps = ((1, 0, 1), (0, 1, cols), (-1, 0, -1), (0, -1, -cols),
+                 (1, 1, cols + 1), (1, -1, -cols + 1),
+                 (-1, 1, cols - 1), (-1, -1, -cols - 1))
         while heap:
-            _, _, cell = heapq.heappop(heap)
-            cell_i = self.index(*cell)
-            if cell_i in closed:
+            _, _, cell_i = heapq.heappop(heap)
+            if closed[cell_i]:
                 continue
-            closed.add(cell_i)
-            if cell == end:
+            closed[cell_i] = 1
+            if cell_i == goal_i:
                 path: list[tuple[int, int]] = []
                 cursor = cell_i
                 while cursor != start_i:
-                    path.append((cursor % self.cols, cursor // self.cols))
+                    path.append((cursor % cols, cursor // cols))
                     cursor = came_from[cursor]
                 path.reverse()
                 return path
-            for dx, dy in steps:
-                nxt = (cell[0] + dx, cell[1] + dy)
-                if not self.in_bounds(*nxt):
+            cx, cy = cell_i % cols, cell_i // cols
+            g_here = g_score[cell_i]
+            for dx, dy, delta in steps:
+                nx, ny = cx + dx, cy + dy
+                if not (0 <= nx < cols and 0 <= ny < rows):
                     continue
-                cost = enter_cost(nxt)
-                if cost is None:
+                nxt_i = cell_i + delta
+                cost = costs[nxt_i]
+                if cost == math.inf:
                     continue
                 if dx and dy:
                     # no corner cutting: both orthogonal neighbours must
                     # also be enterable
-                    side_x = (cell[0] + dx, cell[1])
-                    side_y = (cell[0], cell[1] + dy)
-                    if enter_cost(side_x) is None or enter_cost(side_y) is None:
+                    if costs[cell_i + dx] == math.inf \
+                            or costs[cell_i + dy * cols] == math.inf:
                         continue
-                    cost *= math.sqrt(2.0)
-                nxt_i = self.index(*nxt)
-                tentative = g_score[cell_i] + cost
+                    cost *= diag
+                tentative = g_here + cost
                 if tentative >= g_score[nxt_i]:
                     continue
                 g_score[nxt_i] = tentative
                 came_from[nxt_i] = cell_i
                 counter += 1
-                heapq.heappush(heap, (tentative + heuristic(nxt), counter, nxt))
+                heapq.heappush(heap, (tentative + heuristic(nx, ny),
+                                       counter, nxt_i))
         return None
 
     # -- points ------------------------------------------------------------

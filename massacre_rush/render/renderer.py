@@ -276,50 +276,99 @@ class Renderer:
 
     def _draw_zone(self, surface: pygame.Surface, zone: dict[str, Any],
                    cam_x: float, cam_y: float, width: int, height: int) -> None:
-        if not zone or not zone.get("a"):
+        """Safe-zone rendering: dangerous tint *outside* the circle, the
+        current edge as a bright ring, and the next circle dashed white so
+        players can pre-rotate (BR-style).  Before the zone activates, the
+        upcoming circles are previewed dashed."""
+        if not zone:
             return
+        tx = float(zone.get("tx", 0)) - cam_x
+        ty = float(zone.get("ty", 0)) - cam_y
+        tr = float(zone.get("tr", 0))
+        target = (tx, ty, tr) if tr > 1 else None
+
+        if not zone.get("a"):
+            # Pre-start preview: dashed next circle(s).
+            if target is not None and zone.get("t0") is not None:
+                self._dashed_circle(surface, (240, 245, 255), target)
+            return
+
         radius = float(zone.get("r", 0))
         if radius <= 1:
             return
         cx = float(zone.get("x", 0)) - cam_x
         cy = float(zone.get("y", 0)) - cam_y
         stage = int(zone.get("s", 0))
+        phase = int(zone.get("ph", 1))
         if self._zone_texture is None:
             self._zone_texture = self._make_zone_texture()
-        bucket = max(8, int(radius // 8) * 8)
+        # The texture spans 5.2x the safe radius (its alpha starts at the
+        # safe edge, 1/2.6 of the way out).  Bucket by 16 px so the smooth
+        # scale is redone at most a few times per second while shrinking.
+        bucket = max(16, int(radius // 16) * 16)
         if self._zone_scaled is None or self._zone_scaled_radius != bucket:
-            size = min(3600, bucket * 2)
+            size = min(3600, int(bucket * 5.2))
             self._zone_scaled = pygame.transform.smoothscale(self._zone_texture,
                                                              (size, size))
             self._zone_scaled_radius = bucket
         scaled = self._zone_scaled
         surface.blit(scaled, (int(cx - scaled.get_width() / 2),
                               int(cy - scaled.get_height() / 2)))
-        edge = theme.blend((255, 90, 100), (255, 30, 60), min(1.0, stage / 3))
-        pygame.draw.circle(surface, edge, (int(cx), int(cy)), int(radius),
-                           3 + stage)
-        # animated warning ticks around the perimeter
+        edge = theme.blend((120, 225, 255), (255, 70, 60), min(1.0, stage / 5))
+        pygame.draw.circle(surface, edge, (int(cx), int(cy)), int(radius), 3)
+        # animated warning ticks around the (dangerous) side of the edge
         ticks = 24
-        phase = time.monotonic() * 0.5
+        tick_phase = time.monotonic() * 0.5
         for i in range(ticks):
-            angle = math.tau * i / ticks + phase
-            x1 = cx + math.cos(angle) * (radius - 12)
-            y1 = cy + math.sin(angle) * (radius - 12)
-            x2 = cx + math.cos(angle) * (radius + 4)
-            y2 = cy + math.sin(angle) * (radius + 4)
-            pygame.draw.line(surface, (*edge,), (int(x1), int(y1)),
+            angle = math.tau * i / ticks + tick_phase
+            x1 = cx + math.cos(angle) * (radius + 3)
+            y1 = cy + math.sin(angle) * (radius + 3)
+            x2 = cx + math.cos(angle) * (radius + 19)
+            y2 = cy + math.sin(angle) * (radius + 19)
+            pygame.draw.line(surface, (255, 70, 60), (int(x1), int(y1)),
                              (int(x2), int(y2)), 2)
+        # next circle: dashed white target to rotate into
+        if phase in (1, 2) and target is not None:
+            self._dashed_circle(surface, (245, 250, 255), target)
+
+    def _dashed_circle(self, surface: pygame.Surface,
+                       color: tuple[int, int, int],
+                       circle: tuple[float, float, float]) -> None:
+        cx, cy, r = circle
+        if r <= 1:
+            return
+        rect = pygame.Rect(int(cx - r), int(cy - r), int(r * 2), int(r * 2))
+        dashes = 28
+        phase = time.monotonic() * 0.15
+        step = math.tau / dashes
+        for i in range(dashes):
+            a0 = phase + step * i
+            pygame.draw.arc(surface, color, rect, a0, a0 + step * 0.55, 2)
 
     def _make_zone_texture(self) -> pygame.Surface:
+        """Radial alpha ramp for *outside* the safe edge.
+
+        The texture is blitted scaled to 5.2x the safe radius, so the safe
+        edge sits at 1/2.6 of the texture radius: fully transparent inside
+        it, ramping to a strong red tint outside.  Built from non-overlapping
+        rings (``draw.circle`` outlines) so each ring's alpha is exact.
+        """
         size = 512
         surface = pygame.Surface((size, size), pygame.SRCALPHA)
         center = size // 2
-        for step in range(18, 0, -1):
-            fraction = step / 18
-            alpha = int(8 + 22 * (1 - fraction))
-            pygame.draw.circle(surface, (220, 30, 60, alpha),
-                               (center, center), int(center * fraction))
-        pygame.draw.circle(surface, (255, 60, 80, 70), (center, center), center - 6, 6)
+        steps = 26
+        edge_frac = 1.0 / 2.6
+        for i in range(steps):
+            frac = (i + 0.5) / steps
+            if frac <= edge_frac:
+                continue
+            t = min(1.0, (frac - edge_frac) / (1.0 - edge_frac))
+            alpha = int(150 * (t ** 1.4))
+            if alpha <= 0:
+                continue
+            ring_r = max(1, int(center * frac))
+            pygame.draw.circle(surface, (215, 35, 55, alpha), (center, center),
+                               ring_r, max(1, int(center / steps) + 1))
         return surface
 
     def _draw_pickups(self, surface: pygame.Surface, snapshot: dict[str, Any],

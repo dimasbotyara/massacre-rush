@@ -33,7 +33,7 @@ from .constants import (
     InputState,
     PlayerStats,
 )
-from .deadzone import DeadZone
+from .deadzone import PH_SHRINK, DeadZone
 from .upgrades import apply_upgrade, build_offers, picks_for_round
 from .world import World
 
@@ -60,6 +60,20 @@ def _unit_or_zero(x: float, y: float) -> tuple[float, float]:
 
 def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
+
+
+# Bot playstyles, rolled fresh every round (harder bots lean rusher/
+# flanker, easier ones defender/wild).  Ranges are (approach-above,
+# back-off-below) fighting distances in px.
+BOT_STYLES = ("rusher", "defender", "zoner", "holder", "flanker", "wild")
+BOT_STYLE_RANGES: dict[str, tuple[float, float]] = {
+    "rusher": (250.0, 150.0),     # get in their face
+    "defender": (480.0, 300.0),   # shoot from range, never close in
+    "zoner": (400.0, 250.0),      # lives on the safe-zone edge
+    "holder": (360.0, 185.0),     # guards a post (map centre / zone heart)
+    "flanker": (340.0, 165.0),    # swings wide, attacks from the side
+    "wild": (340.0, 165.0),       # wanders off to random corners
+}
 
 
 @dataclass
@@ -130,6 +144,27 @@ class Player:
     bot_wanted_move: bool = False
     bot_escape: tuple[float, float] | None = None
     bot_escape_timer: float = 0.0
+    # Playstyle rolled every round (see Simulation._assign_bot_style):
+    # rusher / defender / zoner / holder / flanker / wild.  Different bots
+    # fight differently — some push, some camp the zone edge, some hold the
+    # map centre, flankers swing wide (teammates from opposite sides), and
+    # wilds wander off to random corners until they spot someone.
+    bot_style: str = ""
+    bot_flank_side: float = 1.0
+    bot_goal_x: float = 0.0
+    bot_goal_y: float = 0.0
+    bot_goal_timer: float = 0.0
+    # LOS/body-fit cache: recomputing pixel line-of-sight against every
+    # enemy every tick dominated the server profile; 0.12 s is plenty fresh.
+    bot_los_timer: float = 0.0
+    bot_los_id: str = ""
+    bot_body_clear: bool = False
+    # Waypoint-smoothing cache (see _bot_path_move): the smoothed target is
+    # recomputed at most ~4x/second instead of probing up to 8 segments
+    # every single tick.
+    bot_smooth_x: float = 0.0
+    bot_smooth_y: float = 0.0
+    bot_smooth_timer: float = 0.0
 
     @property
     def max_hp(self) -> float:
@@ -172,6 +207,15 @@ class Player:
         self.bot_wanted_move = False
         self.bot_escape = None
         self.bot_escape_timer = 0.0
+        self.bot_style = ""
+        self.bot_flank_side = 1.0
+        self.bot_goal_x = self.bot_goal_y = 0.0
+        self.bot_goal_timer = 0.0
+        self.bot_los_timer = 0.0
+        self.bot_los_id = ""
+        self.bot_body_clear = False
+        self.bot_smooth_x = self.bot_smooth_y = 0.0
+        self.bot_smooth_timer = 0.0
         self.angle = 0.0 if self.team == TEAM_A else math.pi
 
     def note_attack(self, attacker_id: str, now: float) -> None:
@@ -292,6 +336,7 @@ class Simulation:
         self.history: dict[str, set[str]] = {pid: set() for pid in self.players}
         self.used_cards: set[str] = set()
         self.last_stage: int = -1
+        self.last_zone_phase: int = -1
 
         self.begin_draft()
 
@@ -476,10 +521,16 @@ class Simulation:
             points = self.world.spawn_points(team, max(1, len(members)))
             for player, (x, y) in zip(members, points):
                 player.reset_for_round(x, y)
+        # Fresh playstyles every round: one bot rushes, another camps the
+        # zone edge, a third wanders off — no two rounds play the same.
+        for player in self.players.values():
+            if player.is_bot:
+                self._assign_bot_style(player)
         self.round_time = 0.0
         self.phase_time = 0.0
         self.phase = "fighting"
         self.last_stage = -1
+        self.last_zone_phase = -1
         self.emit("round_start", n=self.round_no, seed=seed,
                   zone=list(self.zone.center))
         self.emit_phase()
@@ -594,6 +645,11 @@ class Simulation:
             elif stage != self.last_stage:
                 self.last_stage = stage
                 self.emit("zone_stage", stage=stage, dps=self.zone.dps(self.round_time))
+            if self.zone.phase == PH_SHRINK and self.last_zone_phase != PH_SHRINK:
+                self.emit("zone_shrink", x=self.zone.target_center[0],
+                          y=self.zone.target_center[1],
+                          r=self.zone.target_radius)
+            self.last_zone_phase = self.zone.phase
 
         for player in self.players.values():
             self._step_player(player, dt)
@@ -615,6 +671,132 @@ class Simulation:
             self.finish_round(winner, "timeout")
 
     # -- bot brain ---------------------------------------------------------
+    def _assign_bot_style(self, player: Player) -> None:
+        """Roll a fresh playstyle for this round.
+
+        Difficulty only reweights the dice (hard bots rush/flank more,
+        easy ones camp/wander); stats and aim stay difficulty-only too.
+        Flankers on one team take opposite sides so a bot duo naturally
+        pincer-attacks from both directions.
+        """
+        skill = max(0.4, min(1.2, player.bot_skill))
+        weights = {"rusher": 3.0, "defender": 2.0, "zoner": 2.0,
+                   "holder": 1.5, "flanker": 2.0, "wild": 1.5}
+        if skill >= 0.95:
+            weights["rusher"] *= 2.0
+            weights["flanker"] *= 1.6
+            weights["wild"] *= 0.5
+            weights["defender"] *= 0.7
+        elif skill <= 0.65:
+            weights["defender"] *= 1.8
+            weights["wild"] *= 1.6
+            weights["rusher"] *= 0.4
+        player.bot_style = self.rng.choices(
+            BOT_STYLES, weights=[weights[s] for s in BOT_STYLES], k=1)[0]
+        player.bot_goal_timer = 0.0
+        player.bot_path = []
+        player.bot_path_timer = 0.0
+        if player.bot_style == "flanker":
+            mate_side = next(
+                (m.bot_flank_side for m in self.players.values()
+                 if m is not player and m.team == player.team
+                 and m.is_bot and m.bot_style == "flanker"), None)
+            player.bot_flank_side = -mate_side if mate_side else \
+                self.rng.choice((-1.0, 1.0))
+
+    def _zone_inside_point(self, player: Player, center: tuple[float, float],
+                           radius: float, frac: float = 0.55) -> tuple[float, float]:
+        """A point inside a circle, on the side nearest the bot — the spot
+        a battle-royale player rotates to when the ring is closing."""
+        ux, uy = _unit(player.x - center[0], player.y - center[1])
+        return (center[0] + ux * radius * frac,
+                center[1] + uy * radius * frac)
+
+    def _bot_goal_point(self, player: Player, target: Player, distance: float,
+                        has_los: bool) -> tuple[float, float]:
+        """Where this bot actually wants to *walk* this tick — usually the
+        enemy, but playstyles (and a closing zone) override the destination.
+        Fighting/aiming still happens wherever the bot ends up standing."""
+        assert self.world is not None
+        world = self.world
+        style = player.bot_style or "rusher"
+        zone = self.zone
+
+        # Emergency rotation beats everything (unless already trading
+        # blows right at the edge): outside the live circle, get inside
+        # the anchor — the *target* circle while waiting/shrinking, so
+        # bots pre-rotate like BR players instead of waiting for damage.
+        if zone is not None and zone.active and not zone.contains(player.x, player.y):
+            if not (has_los and distance < 300):
+                center, radius = zone.bot_anchor()
+                return self._zone_inside_point(player, center, radius)
+
+        if style == "flanker" and not (has_los and distance < 430):
+            # Swing wide: aim for a point beside the target, offset to
+            # this bot's flank side, so teammates converge from both sides.
+            dx, dy = target.x - player.x, target.y - player.y
+            length = max(1.0, math.hypot(dx, dy))
+            px, py = -dy / length, dx / length
+            side = player.bot_flank_side or 1.0
+            gx = _clamp(target.x + px * side * 300.0, 30.0, world.width_px - 30.0)
+            gy = _clamp(target.y + py * side * 300.0, 30.0, world.height_px - 30.0)
+            if math.hypot(gx - player.x, gy - player.y) > 130:
+                return (gx, gy)
+
+        if style == "holder":
+            if has_los and distance < 700:
+                return (target.x, target.y)
+            if zone is not None and zone.active:
+                center, _radius = zone.bot_anchor()
+                return center
+            return (world.width_px / 2, world.height_px / 2)
+
+        if style == "zoner":
+            if has_los and distance < 380:
+                return (target.x, target.y)
+            if zone is not None:
+                center, radius = zone.bot_anchor()
+                if not zone.active or not zone.contains_circle(
+                        target.x, target.y, *center, radius):
+                    return self._zone_inside_point(player, center, radius)
+                return (target.x, target.y)
+
+        if style == "wild":
+            if has_los and distance < 560:
+                return (target.x, target.y)
+            reached = math.hypot(player.bot_goal_x - player.x,
+                                 player.bot_goal_y - player.y) < 90
+            if player.bot_goal_timer <= 0 or reached \
+                    or (player.bot_goal_x == 0.0 and player.bot_goal_y == 0.0):
+                gx, gy = world.random_open_point(self.rng, margin=3.0)
+                player.bot_goal_x, player.bot_goal_y = gx, gy
+                player.bot_goal_timer = self.rng.uniform(6.0, 11.0)
+                player.bot_path = []
+                player.bot_path_timer = 0.0
+            return (player.bot_goal_x, player.bot_goal_y)
+
+        return (target.x, target.y)
+
+    def _bot_engaged(self, player: Player, target: Player, distance: float,
+                     has_los: bool) -> bool:
+        """Is this bot fighting where it stands (vs walking to its goal)?"""
+        if not has_los:
+            return False
+        style = player.bot_style or "rusher"
+        if style == "flanker":
+            return distance < 430
+        if style == "holder":
+            return distance < 700
+        if style == "wild":
+            return distance < 560
+        if style == "zoner":
+            if distance < 380:
+                return True
+            zone = self.zone
+            return bool(zone is not None and zone.active
+                        and zone.contains(target.x, target.y))
+        return True  # rusher / defender: any firing solution is a fight
+
     def _bot_wall_range(self, player: Player) -> float:
         """How far a bot's bullets reliably reach a wall worth shooting."""
         travel = (player.stats.bullet_speed * BULLET_LIFETIME
@@ -690,52 +872,69 @@ class Simulation:
                 best = (ux, uy)
         return best if best is not None else (-bx, -by)
 
-    def _bot_path_move(self, player: Player, target: Player, dt: float,
-                       bullet_radius: float) -> tuple[tuple[float, float],
+    def _bot_path_move(self, player: Player, goal_pos: tuple[float, float],
+                       dt: float, bullet_radius: float) -> tuple[tuple[float, float],
                                                       tuple[float, float] | None]:
-        """Follow an A* route to ``target``; returns ``(move, wall_point)``.
+        """Follow an A* route to ``goal_pos``; returns ``(move, wall_point)``.
 
         ``wall_point`` is set when the route's next leg is blocked by a
         crumbleable wall the bot is already in range of — the caller then
         shoots that wall instead of walking.  Routes that need a damaged
         wall removed are only used when no intact route exists, so bots go
         round through doors when a door is reasonably close.
+
+        Repath policy (the profiler showed the old one re-running A* on
+        every cell change plus probing up to 12 smoothed segments per tick
+        — 77% of server time): routes are rebuilt only when the *goal*
+        cell changes or a ~1 s timer expires, and the smoothed shortcut
+        target is cached for a quarter second between recomputes.
         """
         assert self.world is not None
         world = self.world
-        goal_cell = world.cell_at(target.x, target.y)
+        goal_cell = world.cell_at(goal_pos[0], goal_pos[1])
         start_cell = world.cell_at(player.x, player.y)
-        if (not player.bot_path or player.bot_path_goal != (goal_cell, start_cell)
+        if (not player.bot_path or player.bot_path_goal != goal_cell
                 or player.bot_path_timer <= 0):
             cells = world.find_path(start_cell, goal_cell, allow_damaged=False)
             if cells is None:
                 cells = world.find_path(start_cell, goal_cell, allow_damaged=True)
             player.bot_path = [((cx + 0.5) * TILE_SIZE, (cy + 0.5) * TILE_SIZE)
                                for cx, cy in (cells or [])]
-            player.bot_path_goal = (goal_cell, start_cell)
-            player.bot_path_timer = 0.55 + self.rng.random() * 0.35
+            player.bot_path_goal = goal_cell
+            player.bot_path_timer = 0.9 + self.rng.random() * 0.5
+            player.bot_smooth_timer = 0.0
 
         path = player.bot_path
-        # Drop reached waypoints, then smooth: head for the farthest
-        # waypoint (within a small lookahead) the bot itself fits towards.
+        # Drop reached waypoints.
         while path and math.hypot(path[0][0] - player.x,
                                   path[0][1] - player.y) < 30:
             path.pop(0)
-        if path:
+        if not path:
+            return _unit_or_zero(goal_pos[0] - player.x,
+                                 goal_pos[1] - player.y), None
+
+        # Smooth (cached): head for the farthest waypoint within a small
+        # lookahead that the bot itself fits towards.  Recomputed at most
+        # ~4x/second — between recomputes we simply walk at the cached
+        # target, which is exactly what the per-tick version mostly did.
+        player.bot_smooth_timer -= dt
+        smooth_reached = math.hypot(player.bot_smooth_x - player.x,
+                                    player.bot_smooth_y - player.y) < 40
+        if player.bot_smooth_timer <= 0 or smooth_reached \
+                or (player.bot_smooth_x, player.bot_smooth_y) not in path:
             chosen = 0
-            lookahead = min(len(path), 12)
-            for index in range(lookahead - 1, 0, -1):
+            for index in range(min(len(path), 8) - 1, 0, -1):
                 wx, wy = path[index]
                 if world.segment_clear(player.x, player.y, wx, wy,
-                                       PLAYER_RADIUS, step=10.0):
+                                       PLAYER_RADIUS, step=12.0):
                     chosen = index
                     break
             if chosen:
                 del path[:chosen]
-        if not path:
-            return _unit(target.x - player.x, target.y - player.y), None
+            player.bot_smooth_x, player.bot_smooth_y = path[0]
+            player.bot_smooth_timer = 0.25
 
-        wx, wy = path[0]
+        wx, wy = player.bot_smooth_x, player.bot_smooth_y
         wcx, wcy = world.cell_at(wx, wy)
         wi = world.index(wcx, wcy)
         if world.solid[wi] and world.overlays[wi] == "wall_damaged":
@@ -759,11 +958,16 @@ class Simulation:
           "probe ahead and turn <=97 degrees" steering wedged bots in
           corners for the whole round), with a stuck detector that picks a
           roomy escape direction and forces a repath.
-        * otherwise the old combat behaviour: keep a comfortable distance,
-          strafe, lead the target a little, avoid the dead zone, and dash
-          (never into a wall unless the dash phases through them).
-          Difficulty only changes aim jitter / lead accuracy / aggression,
-          never base stats — a bot always plays by the same rules as a human.
+        * a playstyle rolled each round (rusher / defender / zoner /
+          holder / flanker / wild — see ``_assign_bot_style``) picks the
+          fighting range and, until the enemy is in engagement range,
+          where to walk: flankers swing wide, holders take a post, zoners
+          live on the safe-zone edge, wilds wander.  Everyone rotates
+          into the safe zone when caught outside it, and dash (never into
+          a wall unless the dash phases through them).
+          Difficulty only changes aim jitter / lead accuracy and the style
+          dice weights, never base stats — a bot always plays by the same
+          rules as a human.
         """
         assert self.world is not None
         world = self.world
@@ -773,6 +977,9 @@ class Simulation:
             player.bot_timer = 0.45 + self.rng.random() * 0.9
             player.bot_strafe = self.rng.choice((-1.0, 1.0))
         player.bot_path_timer -= dt
+        player.bot_goal_timer -= dt
+        if not player.bot_style:
+            self._assign_bot_style(player)
         if player.bot_escape_timer > 0:
             player.bot_escape_timer -= dt
             if player.bot_escape_timer <= 0:
@@ -797,8 +1004,28 @@ class Simulation:
             player.bot_wanted_move = False
 
         bullet_radius = BULLET_RADIUS * player.stats.bullet_size
-        target = self._nearest_enemy(player, 1200)
-        has_los = target is not None
+        # Cached firing solution (see bot_los_timer): the pixel LOS tests
+        # were the single biggest server cost, and 0.12 s of staleness is
+        # invisible.  The target *object* is reused, so positions stay live.
+        player.bot_los_timer -= dt
+        target = None
+        has_los = False
+        body_clear = False
+        if player.bot_los_timer > 0 and player.bot_los_id:
+            cand = self.players.get(player.bot_los_id)
+            if cand is not None and cand.alive and cand.id != player.id \
+                    and (cand.team != player.team or self.settings.friendly_fire):
+                target, has_los, body_clear = cand, True, player.bot_body_clear
+        if target is None:
+            target = self._nearest_enemy(player, 1200)
+            has_los = target is not None
+            body_clear = has_los and world.segment_clear(
+                player.x, player.y, target.x, target.y,
+                PLAYER_RADIUS, step=10.0)
+            player.bot_los_id = target.id if target is not None else ""
+            player.bot_body_clear = body_clear
+            player.bot_los_timer = 0.12
+        engaged = False
         if target is None:
             target = self._nearest_enemy_from(player.x, player.y, player, 1e9)
 
@@ -833,16 +1060,21 @@ class Simulation:
             # the firing line, so when the bot itself does not fit along
             # it — e.g. the enemy is visible through a shot-open hole —
             # keep walking the A* route through the hole while shooting.
-            body_clear = has_los and world.segment_clear(
-                player.x, player.y, target.x, target.y,
-                PLAYER_RADIUS, step=10.0)
+            # Playstyles bend the destination further: flankers swing wide,
+            # zoners/holders rotate to their post, wilds wander — until the
+            # enemy is close enough that "engaged" takes over.
+            engaged = self._bot_engaged(player, target, distance, has_los)
+            goal_pos = self._bot_goal_point(player, target, distance, has_los)
+            at_goal = not engaged and math.hypot(
+                goal_pos[0] - player.x, goal_pos[1] - player.y) < 80
 
-            if wall_point is None and not body_clear:
-                # No firing solution (or no body-sized one): walk a real
-                # route to the enemy (the route may itself end at a wall
-                # worth shooting).
+            if wall_point is None and not at_goal \
+                    and (not body_clear or not engaged):
+                # No body-sized firing line (or the playstyle wants to be
+                # somewhere else first): walk a real route to the goal
+                # (the route may itself end at a wall worth shooting).
                 (mx, my), wall_point = self._bot_path_move(
-                    player, target, dt, bullet_radius)
+                    player, goal_pos, dt, bullet_radius)
 
             if wall_point is not None:
                 player.bot_escape = None
@@ -878,24 +1110,40 @@ class Simulation:
                 if has_los:
                     shoot_range = min(900.0, max(720.0, self._bot_wall_range(player)))
                     shoot = distance < shoot_range
-                    if body_clear:
-                        if distance > 340:
+                    if engaged and body_clear:
+                        far, close = BOT_STYLE_RANGES.get(
+                            player.bot_style or "rusher", (340.0, 165.0))
+                        if distance > far:
                             mx, my = tox, toy
-                        elif distance < 165:
+                        elif distance < close:
                             mx, my = -tox * 0.85, -toy * 0.85
                         else:
                             mx, my = -toy * player.bot_strafe, tox * player.bot_strafe
-                # (no body-sized firing line: the path move above stands,
-                # the bot keeps shooting through the gap while it walks)
+                # (not engaged / no body-sized firing line: the path move
+                # above stands — the bot keeps shooting while it walks)
 
         if self.zone is not None and self.zone.active:
-            zx, zy = self.zone.center
-            zdx, zdy = player.x - zx, player.y - zy
-            zdist = math.hypot(zdx, zdy)
-            if zdist < self.zone.radius + 130:
-                ux, uy = _unit(zdx, zdy) if zdist > 1 else (1.0, 0.0)
-                mx += ux * 1.6
-                my += uy * 1.6
+            zone = self.zone
+            zdist = math.hypot(player.x - zone.center[0],
+                               player.y - zone.center[1])
+            anchor_center, anchor_radius = zone.bot_anchor()
+            if zdist > zone.radius:
+                # Outside the live circle: rotate inside the anchor (the
+                # target circle while a shrink is pending).  A bot already
+                # trading blows at the edge only half-commits.
+                gx, gy = self._zone_inside_point(player, anchor_center,
+                                                 anchor_radius)
+                ux, uy = _unit(gx - player.x, gy - player.y)
+                weight = 0.45 if engaged else 1.25
+                mx += ux * weight
+                my += uy * weight
+            elif (player.bot_style or "") in ("zoner", "holder") \
+                    and zdist > zone.radius * 0.78:
+                # Edge-sitters drift back toward the heart of the anchor.
+                ux, uy = _unit(anchor_center[0] - player.x,
+                               anchor_center[1] - player.y)
+                mx += ux * 0.7
+                my += uy * 0.7
         mx, my = _unit_or_zero(mx, my)
         if player.bot_escape is not None and wall_point is None:
             mx, my = player.bot_escape
@@ -944,8 +1192,10 @@ class Simulation:
             if player.shield < player.max_shield:
                 player.shield = min(player.max_shield, player.shield + stats.shield_regen * dt)
 
-        # dead-zone damage (not dodgeable, reduced by zone_resist)
-        if player.alive and self.zone is not None and self.zone.contains(player.x, player.y):
+        # safe-zone damage: outside the circle hurts (not dodgeable,
+        # reduced by zone_resist); inside is where you want to be
+        if player.alive and self.zone is not None and self.zone.active \
+                and not self.zone.contains(player.x, player.y):
             dps = self.zone.dps(self.round_time)
             if dps > 0:
                 self.raw_damage(player, dps * dt * (1.0 - stats.zone_resist), "zone")

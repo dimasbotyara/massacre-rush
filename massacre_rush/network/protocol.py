@@ -151,7 +151,7 @@ def decode_snapshot(raw: dict[str, Any]) -> dict[str, Any]:
     if zone:
         # The HUD/renderer float()-cast these; junk must not crash a frame.
         zone = dict(zone)
-        for key in ("x", "y", "r", "t0", "next"):
+        for key in ("x", "y", "r", "tx", "ty", "tr", "t0", "next"):
             if key in zone:
                 zone[key] = _safe_float(zone[key])
     result: dict[str, Any] = {
