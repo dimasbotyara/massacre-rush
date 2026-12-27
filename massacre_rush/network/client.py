@@ -276,6 +276,9 @@ class NetClient:
     def start_match(self) -> None:
         self.send(Ev.ROOM_START)
 
+    def to_lobby(self) -> None:
+        self.send(Ev.ROOM_LOBBY)
+
     def pick_upgrade(self, card_id: str) -> None:
         self.send(Ev.GAME_PICK, {"id": card_id})
 

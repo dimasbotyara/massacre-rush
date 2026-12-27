@@ -178,6 +178,7 @@ STRINGS: dict[str, dict[str, str]] = {
                            "Практика против серверных ботов"),
     "training.short": S("BOTS", "БОТЫ"),
     "training.mode": S("Mode", "Режим"),
+    "training.team": S("Your team", "Твоя команда"),
     "training.rounds": S("Rounds", "Раунды"),
     "training.difficulty": S("Bot difficulty", "Сложность ботов"),
     "training.zone": S("Dead zone", "Мёртвая зона"),

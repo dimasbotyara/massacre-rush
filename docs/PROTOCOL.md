@@ -21,6 +21,7 @@ Everything is JSON. Times are seconds, positions are pixels.
 | C→S | `room:team` | `{team, slot}` |
 | C→S | `room:ready` | `{ready: bool}` |
 | C→S | `room:start` | `{}` — host only; in training the server fills empty slots with bots first |
+| C→S | `room:lobby` | `{}` — any participant, after `game_over`; resets the room to the lobby (bots removed, ready flags cleared) |
 | S→C | `room:error` | `{key: "i18n.key", detail?}` — includes `error.spectators_full` |
 | C→S | `game:pick` | `{id: "upgrade_id"}` |
 | S→C | `game:draft` | `{round, cards[], done, total, remaining, build, flags, solo}` — **private per player**; bots auto-pick server-side |
@@ -50,7 +51,8 @@ In addition to the original fields (`mode`, `rounds`, `round_time`,
 ```jsonc
 {
   "training": false,           // fill empty slots with server-side bots
-  "bot_difficulty": "normal"   // easy | normal | hard
+  "bot_difficulty": "normal",  // easy | normal | hard
+  "player_team": 0             // training only: the host's side (0 ALPHA · 1 BRAVO)
 }
 ```
 

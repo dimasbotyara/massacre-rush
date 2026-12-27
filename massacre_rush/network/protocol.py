@@ -29,6 +29,7 @@ class Ev:
     ROOM_TEAM = "room:team"
     ROOM_READY = "room:ready"
     ROOM_START = "room:start"
+    ROOM_LOBBY = "room:lobby"
     ROOM_SPECTATE = "room:spectate"
     ROOM_ERROR = "room:error"
     # game
@@ -121,30 +122,79 @@ def server_info(name: str, rooms: int, players: int, port: int) -> dict[str, Any
     }
 
 
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return number if number == number and abs(number) != float("inf") else default
+
+
+def _safe_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(float(value))  # int("3")/int(3.9) ok, int("x") raises
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
 def decode_snapshot(raw: dict[str, Any]) -> dict[str, Any]:
     """Validate a snapshot payload from the network (untrusted data)."""
     if not isinstance(raw, dict):
         return {}
+    scores_raw = raw.get("sc")
+    if not isinstance(scores_raw, (list, tuple)):
+        scores_raw = [0, 0]
+    scores = [_safe_int(v) for v in list(scores_raw)[:2]]
+    while len(scores) < 2:
+        scores.append(0)
+    zone = raw.get("z") if isinstance(raw.get("z"), dict) else {}
+    if zone:
+        # The HUD/renderer float()-cast these; junk must not crash a frame.
+        zone = dict(zone)
+        for key in ("x", "y", "r", "t0", "next"):
+            if key in zone:
+                zone[key] = _safe_float(zone[key])
     result: dict[str, Any] = {
         "p": str(raw.get("p", "lobby")),
-        "pt": float(raw.get("pt", 0) or 0),
-        "r": int(raw.get("r", 1) or 1),
-        "t": float(raw.get("t", 0) or 0),
-        "rt": float(raw.get("rt", 300) or 300),
-        "sc": [int(v) for v in (raw.get("sc") or [0, 0])[:2]],
+        "pt": _safe_float(raw.get("pt", 0), 0.0),
+        "r": _safe_int(raw.get("r", 1), 1) or 1,
+        "t": _safe_float(raw.get("t", 0), 0.0),
+        "rt": _safe_float(raw.get("rt", 300), 300.0) or 300.0,
+        "sc": scores,
         "pl": [], "b": [], "m": [], "o": [], "kf": [],
-        "z": raw.get("z") if isinstance(raw.get("z"), dict) else {},
+        "z": zone,
         "res": raw.get("res") if isinstance(raw.get("res"), dict) else None,
         "mw": raw.get("mw"),
     }
-    for player in raw.get("pl") or []:
+    def entries(key: str) -> list[Any]:
+        value = raw.get(key)
+        return list(value) if isinstance(value, (list, tuple)) else []
+
+    # Player/bullet fields are float()-cast all over the renderer and HUD;
+    # coercing the known numeric ones here, at the trust boundary, keeps a
+    # junk value from crashing the frame loop.  Unknown keys pass through.
+    for player in entries("pl"):
         if isinstance(player, dict):
-            result["pl"].append(player)
-    for entry in raw.get("kf") or []:
+            clean = dict(player)
+            for key in ("x", "y", "a", "h", "mh", "s", "dd", "dc", "dm"):
+                if key in clean:
+                    clean[key] = _safe_float(clean[key])
+            result["pl"].append(clean)
+    for entry in entries("kf"):
         if isinstance(entry, dict):
-            result["kf"].append(entry)
+            clean = dict(entry)
+            if "t" in clean:
+                clean["t"] = _safe_float(clean["t"])
+            result["kf"].append(clean)
     for key in ("b", "m", "o"):
-        for item in raw.get(key) or []:
+        for item in entries(key):
             if isinstance(item, list):
-                result[key].append(item)
+                clean = list(item)
+                if clean and isinstance(clean[0], (list, dict)):
+                    clean[0] = 0  # ids double as dict keys when interpolating
+                float_indexes = (1, 2, 3, 4, 6) if key == "b" else (1, 2, 3)
+                for index in float_indexes:
+                    if len(clean) > index:
+                        clean[index] = _safe_float(clean[index])
+                result[key].append(clean)
     return result
