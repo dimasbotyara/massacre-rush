@@ -15,7 +15,7 @@ from typing import Any
 
 APP_ID = "massacre-rush"
 APP_NAME = "MASSACRE RUSH"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 # ---------------------------------------------------------------------------
 # Simulation

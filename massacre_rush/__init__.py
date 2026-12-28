@@ -6,5 +6,5 @@ and :mod:`massacre_rush.app`.  The simulation, networking protocol, config and
 localisation can all be imported and tested headlessly.
 """
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 __all__ = ["__version__"]

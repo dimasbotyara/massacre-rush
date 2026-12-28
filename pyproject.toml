@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "massacre-rush"
-version = "1.0.0"
+version = "1.0.1"
 description = "Round-based, networked 1v1 / 1v2 / 2v2 top-down roguelite arena shooter"
 readme = "README.md"
 requires-python = ">=3.10"
